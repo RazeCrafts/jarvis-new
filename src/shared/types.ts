@@ -1,17 +1,49 @@
 export type NavSection =
   | 'home'
   | 'assistant'
+  | 'live'
+  | 'studio'
+  | 'research'
+  | 'maps'
+  | 'worlds'
   | 'tasks'
+  | 'library'
   | 'automations'
   | 'connections'
-  | 'files'
   | 'settings';
 
-export type ThemeMode = 'dark' | 'light' | 'system';
+export type GroundingMode = 'none' | 'google_search' | 'google_maps';
 
-export type AccentColorId = 'cobalt' | 'emerald' | 'amber' | 'indigo' | 'crimson';
+export interface GroundingSource {
+  kind: 'web' | 'maps' | 'review';
+  title: string;
+  uri: string;
+  snippet?: string;
+}
 
-export type InterfaceDensity = 'comfortable' | 'compact';
+export type ThemeMode =
+  | 'obsidian'
+  | 'midnight'
+  | 'forest'
+  | 'paper'
+  | 'nordic'
+  | 'system'
+  | 'dark'
+  | 'light';
+
+export type AccentColorId =
+  | 'cobalt'
+  | 'emerald'
+  | 'amber'
+  | 'indigo'
+  | 'crimson'
+  | 'teal'
+  | 'violet'
+  | 'copper';
+
+export type InterfaceDensity = 'comfortable' | 'compact' | 'spacious';
+
+export type FontStyleId = 'modern' | 'editorial' | 'technical';
 
 export type AvatarStyleId = 'monogram' | 'compass' | 'rings' | 'hex';
 
@@ -20,6 +52,23 @@ export type CommunicationStyle = 'concise' | 'balanced' | 'detailed';
 export type ReasoningDepth = 'low' | 'medium' | 'high';
 
 export type ApprovalMode = 'balanced' | 'strict';
+
+export type RoutingMode = 'auto_route' | 'ask_confirm' | 'manual';
+
+export type RoutingTaskType =
+  | 'fast_chat'
+  | 'complex_reasoning'
+  | 'coding'
+  | 'creative_writing'
+  | 'planning_verification';
+
+export interface RoutingRule {
+  taskType: RoutingTaskType;
+  label: string;
+  description: string;
+  providerId: string; // 'best_match' or specific provider id
+  model: string; // 'auto' or specific model id
+}
 
 export type HomeWidgetId =
   | 'active_tasks'
@@ -37,6 +86,7 @@ export interface HomeWidgetConfig {
 export interface UserSettings {
   theme: ThemeMode;
   accentColor: AccentColorId;
+  fontStyle: FontStyleId;
   density: InterfaceDensity;
   sidebarCollapsed: boolean;
   avatarStyle: AvatarStyleId;
@@ -44,6 +94,13 @@ export interface UserSettings {
   communicationStyle: CommunicationStyle;
   reasoningDepth: ReasoningDepth;
   approvalMode: ApprovalMode;
+  preferredProvider: string;
+  preferredModel: string;
+  routingMode: RoutingMode;
+  autoFailover: boolean;
+  routingRules: RoutingRule[];
+  memoryEnabled: boolean;
+  voiceEnabled: boolean;
   customInstructions: string;
   homeWidgets: HomeWidgetConfig[];
   updatedAt: string;
@@ -62,6 +119,11 @@ export interface ChatMessage {
   model?: string;
   providerId?: string;
   latencyMs?: number;
+  failoverFrom?: string;
+  failoverReason?: string;
+  routedTaskType?: RoutingTaskType;
+  groundingMode?: GroundingMode;
+  groundingSources?: GroundingSource[];
   errorMessage?: string;
 }
 
@@ -82,15 +144,56 @@ export interface ConversationSummary {
   lastMessagePreview: string;
 }
 
+export type ProviderFormat = 'gemini' | 'openai' | 'anthropic' | 'companion';
+
+export interface CustomProviderConfig {
+  id: string;
+  name: string;
+  apiFormat: 'openai' | 'anthropic' | 'gemini';
+  baseUrl: string;
+  defaultModel: string;
+  models: string[];
+  apiKeyEnvVar: string;
+  requiresApiKey: boolean;
+  capabilities: string[];
+  speedTier: 'fast' | 'balanced' | 'deep';
+  createdAt: string;
+}
+
 export interface ProviderStatus {
   id: string;
   name: string;
   model: string;
+  models: string[];
+  apiFormat: ProviderFormat;
+  envKeyHint: string;
+  requiresApiKey: boolean;
+  isCustom?: boolean;
+  speedTier: 'fast' | 'balanced' | 'deep';
   phase: number;
-  status: 'ready' | 'unconfigured' | 'connected' | 'error' | 'planned';
+  configured: boolean;
+  inCooldown?: boolean;
+  cooldownUntil?: string;
+  cooldownReason?: string;
+  status: 'ready' | 'unconfigured' | 'connected' | 'cooldown' | 'error' | 'planned';
   summary: string;
+  capabilities: string[];
   latencyMs?: number;
   checkedAt?: string;
+}
+
+export interface RouteDecision {
+  taskType: RoutingTaskType;
+  providerId: string;
+  providerName: string;
+  model: string;
+  reason: string;
+  candidates: {
+    providerId: string;
+    providerName: string;
+    model: string;
+    speedTier: 'fast' | 'balanced' | 'deep';
+  }[];
 }
 
 export interface HealthInfo {
@@ -100,13 +203,11 @@ export interface HealthInfo {
   storageAdapter: string;
   storageLocation: string;
   geminiConfigured: boolean;
+  configuredProviders: string[];
   activeModel: string;
   timestamp: string;
 }
 
-/**
- * Phase 2: Task orchestration, tools, permissions, and verification contracts.
- */
 export type TaskState =
   | 'draft'
   | 'planned'
@@ -125,6 +226,14 @@ export type PermissionLevel =
   | 'approved_execution'
   | 'explicit_confirmation';
 
+export type SpecialistRole =
+  | 'Researcher'
+  | 'Analyst'
+  | 'Coder'
+  | 'Writer'
+  | 'Verifier'
+  | 'Operator';
+
 export type TaskStepStatus =
   | 'pending'
   | 'waiting_for_approval'
@@ -138,6 +247,7 @@ export interface TaskStep {
   index: number;
   title: string;
   description: string;
+  specialist?: SpecialistRole;
   toolName: string;
   toolInput: Record<string, unknown>;
   permissionLevel: PermissionLevel;
@@ -198,6 +308,7 @@ export interface TaskRecord {
   finalSummary?: string;
   errorMessage?: string;
   model?: string;
+  providerId?: string;
 }
 
 export interface TaskSummary {
@@ -219,7 +330,7 @@ export interface ToolInfo {
   name: string;
   label: string;
   description: string;
-  category: 'workspace' | 'reasoning' | 'utility' | 'web';
+  category: 'workspace' | 'reasoning' | 'utility' | 'web' | 'skill';
   permissionLevel: PermissionLevel;
 }
 
@@ -229,6 +340,105 @@ export interface IntentAnalysis {
   reason: string;
   suggestedTitle?: string;
 }
+
+export type MemoryCategory = 'preference' | 'project' | 'fact' | 'task_summary';
+
+export interface MemoryItem {
+  id: string;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomSkill {
+  id: string;
+  name: string;
+  label: string;
+  description: string;
+  instructionTemplate: string;
+  permissionLevel: PermissionLevel;
+  enabled: boolean;
+  runCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AutomationCadence = 'manual' | 'daily_morning' | 'daily_evening' | 'weekly';
+
+export interface AutomationWorkflow {
+  id: string;
+  name: string;
+  description: string;
+  goalPrompt: string;
+  cadence: AutomationCadence;
+  enabled: boolean;
+  runCount: number;
+  lastRunAt?: string;
+  lastTaskId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UsageRecord {
+  id: string;
+  timestamp: string;
+  providerId: string;
+  model: string;
+  operation: 'chat_stream' | 'task_plan' | 'task_step' | 'task_verify' | 'health_check' | 'compare';
+  latencyMs: number;
+  status: 'ok' | 'error';
+  failoverFrom?: string;
+}
+
+export interface DesktopPairingRecord {
+  id: string;
+  deviceName: string;
+  tokenPreview: string;
+  status: 'pending_pairing' | 'revoked';
+  allowedCapabilities: string[];
+  createdAt: string;
+}
+
+export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
+  {
+    taskType: 'fast_chat',
+    label: 'Fast Chat & Live Assist',
+    description: 'Quick Q&A, rapid brainstorming, and low-latency conversation',
+    providerId: 'best_match',
+    model: 'auto',
+  },
+  {
+    taskType: 'complex_reasoning',
+    label: 'Complex Analysis & Deep Reasoning',
+    description: 'Architecture trade-offs, multi-factor research, and deep synthesis',
+    providerId: 'best_match',
+    model: 'auto',
+  },
+  {
+    taskType: 'coding',
+    label: 'Coding & Technical Debugging',
+    description: 'Code generation, refactoring, scripts, and diagnostics',
+    providerId: 'best_match',
+    model: 'auto',
+  },
+  {
+    taskType: 'creative_writing',
+    label: 'Writing, Reports & Briefings',
+    description: 'Long-form documents, emails, and polished deliverables',
+    providerId: 'best_match',
+    model: 'auto',
+  },
+  {
+    taskType: 'planning_verification',
+    label: 'Task Planning & Verification',
+    description: 'Structured JSON task planning and goal-outcome verification',
+    providerId: 'best_match',
+    model: 'auto',
+  },
+];
 
 export const DEFAULT_HOME_WIDGETS: HomeWidgetConfig[] = [
   {
@@ -252,21 +462,29 @@ export const DEFAULT_HOME_WIDGETS: HomeWidgetConfig[] = [
   {
     id: 'system_readiness',
     label: 'System Readiness',
-    description: 'Live model connection, storage backend, and roadmap scope',
+    description: 'Live model connection, storage backend, and active capabilities',
     enabled: true,
   },
 ];
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
-  theme: 'dark',
-  accentColor: 'cobalt',
+  theme: 'obsidian',
+  accentColor: 'copper',
+  fontStyle: 'modern',
   density: 'comfortable',
   sidebarCollapsed: false,
-  avatarStyle: 'monogram',
+  avatarStyle: 'compass',
   assistantName: 'JARVIS',
   communicationStyle: 'balanced',
   reasoningDepth: 'medium',
   approvalMode: 'balanced',
+  preferredProvider: 'auto',
+  preferredModel: 'auto',
+  routingMode: 'auto_route',
+  autoFailover: true,
+  routingRules: DEFAULT_ROUTING_RULES,
+  memoryEnabled: true,
+  voiceEnabled: true,
   customInstructions: '',
   homeWidgets: DEFAULT_HOME_WIDGETS,
   updatedAt: new Date(0).toISOString(),

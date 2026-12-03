@@ -1,6 +1,6 @@
 {
   "name": "JARVIS",
-  "description": "A modular, customizable personal AI operating assistant powered by Gemini 4 Hydrogen with streaming conversations, persistent storage, and an expandable multi-agent architecture.",
-  "requestFramePermissions": [],
+  "description": "Personal AI operating assistant studio with multi-provider routing, Search/Maps grounding, Live Voice & Translation, Image/Music/Video generation, Deep Research, Decisions API, Smart Embeddings Search, Google Maps Platform, Firebase Sync, and Three.js & Genie 4 worlds.",
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

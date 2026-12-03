@@ -1,17 +1,25 @@
 import {
+  BookOpen,
   CheckSquare,
-  FolderOpen,
+  Compass,
+  Gamepad2,
   Home,
+  LogIn,
+  LogOut,
+  MapPin,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
   Plus,
+  Radio,
   Settings,
+  Sparkles,
   Workflow,
   X,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
+import { useFirebase } from '../lib/firebase';
 import type { AvatarStyleId, NavSection } from '../shared/types';
 import { AssistantAvatar } from './AssistantAvatar';
 
@@ -19,16 +27,20 @@ interface NavItem {
   id: NavSection;
   label: string;
   icon: ComponentType<{ className?: string }>;
-  planned?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'home', label: 'Home', icon: Home },
+  { id: 'home', label: 'Studio Home', icon: Home },
   { id: 'assistant', label: 'Assistant', icon: MessageSquare },
+  { id: 'live', label: 'Live & Audio', icon: Radio },
+  { id: 'studio', label: 'Media & Docs', icon: Sparkles },
+  { id: 'research', label: 'Research & Decide', icon: Compass },
+  { id: 'maps', label: 'Maps & Places', icon: MapPin },
+  { id: 'worlds', label: '3D & Worlds', icon: Gamepad2 },
   { id: 'tasks', label: 'Tasks', icon: CheckSquare },
-  { id: 'automations', label: 'Automations', icon: Workflow, planned: true },
+  { id: 'automations', label: 'Automations', icon: Workflow },
+  { id: 'library', label: 'Library & Memory', icon: BookOpen },
   { id: 'connections', label: 'Connections', icon: Plug },
-  { id: 'files', label: 'Files and Library', icon: FolderOpen, planned: true },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -57,13 +69,15 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
+  const { user, signingIn, signInWithGoogle, signOutUser } = useFirebase();
+
   const content = (
-    <div className="flex flex-col h-full bg-white dark:bg-[#11141B] border-r border-slate-200 dark:border-white/[0.08] select-none">
+    <div className="flex flex-col h-full bg-[var(--surface-bg)] border-r border-[var(--border-hairline)] select-none">
       {/* Brand Row */}
       <div
         className={`flex items-center ${
-          collapsed ? 'justify-center px-3' : 'justify-between px-4'
-        } h-16 border-b border-slate-200/80 dark:border-white/[0.06] shrink-0`}
+          collapsed ? 'justify-center px-2.5' : 'justify-between px-4'
+        } h-14 border-b border-[var(--border-hairline)] shrink-0`}
       >
         <button
           type="button"
@@ -71,12 +85,12 @@ export function Sidebar({
             onSelectSection('home');
             onCloseMobile();
           }}
-          className="flex items-center gap-3 min-w-0 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 rounded-lg"
+          className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left rounded-lg focus-visible:outline-none"
           title={assistantName}
         >
           <AssistantAvatar styleId={avatarStyle} name={assistantName} size="sm" />
           {!collapsed && (
-            <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-white truncate">
+            <span className="font-display font-semibold text-[15px] tracking-tight text-[var(--text-primary)] truncate">
               {assistantName}
             </span>
           )}
@@ -86,9 +100,9 @@ export function Sidebar({
           <button
             type="button"
             onClick={onToggleCollapse}
-            className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
-            title="Collapse sidebar"
-            aria-label="Collapse sidebar"
+            className="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+            title="Collapse rail"
+            aria-label="Collapse rail"
           >
             <PanelLeftClose className="w-4 h-4" />
           </button>
@@ -97,7 +111,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={onCloseMobile}
-          className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+          className="lg:hidden inline-flex items-center justify-center w-7 h-7 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           aria-label="Close navigation"
         >
           <X className="w-4 h-4" />
@@ -105,15 +119,15 @@ export function Sidebar({
       </div>
 
       {/* Primary Action */}
-      <div className={`px-3 pt-4 pb-2 ${collapsed ? 'flex justify-center' : ''}`}>
+      <div className={`px-2.5 pt-3.5 pb-2 ${collapsed ? 'flex justify-center' : ''}`}>
         <button
           type="button"
           onClick={() => {
             onNewConversation();
             onCloseMobile();
           }}
-          className={`flex items-center justify-center gap-2 rounded-lg font-medium text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-            collapsed ? 'w-10 h-10 p-0' : 'w-full px-3.5 py-2.5'
+          className={`flex items-center justify-center gap-2 rounded-xl font-medium text-sm transition-opacity hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0 ${
+            collapsed ? 'w-9 h-9 p-0' : 'w-full px-3 py-2'
           }`}
           style={{
             backgroundColor: 'var(--accent-color)',
@@ -122,12 +136,12 @@ export function Sidebar({
           title="New conversation"
         >
           <Plus className="w-4 h-4 shrink-0" />
-          {!collapsed && <span>New conversation</span>}
+          {!collapsed && <span>New thread</span>}
         </button>
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-1" aria-label="Primary">
+      <nav className="flex-1 overflow-y-auto px-2.5 py-2 space-y-0.5" aria-label="Primary">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeSection === item.id;
@@ -141,14 +155,14 @@ export function Sidebar({
               }}
               title={item.label}
               className={`w-full flex items-center ${
-                collapsed ? 'justify-center px-0 py-2.5' : 'justify-between px-3 py-2.5'
-              } rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                collapsed ? 'justify-center px-0 py-2.5' : 'justify-between px-3 py-2'
+              } rounded-xl text-[13.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 active
-                  ? 'bg-slate-100 dark:bg-white/[0.08] text-slate-900 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/60 dark:hover:bg-white/[0.04]'
+                  ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]/60'
               }`}
             >
-              <span className="flex items-center gap-3 min-w-0">
+              <span className="flex items-center gap-2.5 min-w-0">
                 <span
                   className="shrink-0"
                   style={active ? { color: 'var(--accent-color)' } : undefined}
@@ -157,13 +171,11 @@ export function Sidebar({
                 </span>
                 {!collapsed && <span className="truncate">{item.label}</span>}
               </span>
-              {!collapsed && item.planned && (
-                <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
-                  Planned
-                </span>
-              )}
               {!collapsed && item.id === 'tasks' && activeTaskBadgeCount > 0 && (
-                <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                <span
+                  className="text-[11px] font-mono tabular-nums font-semibold"
+                  style={{ color: 'var(--accent-color)' }}
+                >
                   {activeTaskBadgeCount}
                 </span>
               )}
@@ -172,20 +184,72 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Expand Toggle when Collapsed */}
-      {collapsed && (
-        <div className="p-3 border-t border-slate-200/80 dark:border-white/[0.06] hidden lg:flex justify-center">
+      {/* Firebase Cloud Account Footer */}
+      <div className="p-2.5 border-t border-[var(--border-hairline)] space-y-2">
+        {collapsed ? (
+          <div className="flex flex-col items-center gap-1.5">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => void signOutUser()}
+                className="w-9 h-9 rounded-xl inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                title={`Signed in as ${user.displayName || user.email || 'User'} — Sign out`}
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => void signInWithGoogle()}
+                className="w-9 h-9 rounded-xl inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                title="Sign in with Google for cloud sync"
+              >
+                <LogIn className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="hidden lg:inline-flex w-9 h-9 rounded-xl items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+              title="Expand rail"
+              aria-label="Expand rail"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          </div>
+        ) : user ? (
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-[var(--canvas-bg)] border border-[var(--border-hairline)]">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                {user.displayName || user.email?.split('@')[0] || 'Cloud Synced'}
+              </p>
+              <p className="text-[10.5px] text-[var(--text-muted)] truncate">
+                {user.emailVerified ? 'Cloud Sync Active' : 'Unverified'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer shrink-0"
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
           <button
             type="button"
-            onClick={onToggleCollapse}
-            className="w-10 h-10 rounded-lg inline-flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
-            title="Expand sidebar"
-            aria-label="Expand sidebar"
+            disabled={signingIn}
+            onClick={() => void signInWithGoogle()}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--canvas-bg)] hover:bg-[var(--surface-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
-            <PanelLeftOpen className="w-4 h-4" />
+            <LogIn className="w-3.5 h-3.5" />
+            <span>{signingIn ? 'Signing in...' : 'Google Cloud Sync'}</span>
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 
@@ -193,7 +257,7 @@ export function Sidebar({
     <>
       <aside
         className={`hidden lg:block shrink-0 transition-[width] duration-150 ${
-          collapsed ? 'w-[68px]' : 'w-[252px]'
+          collapsed ? 'w-[60px]' : 'w-[224px]'
         }`}
       >
         {content}
@@ -202,11 +266,11 @@ export function Sidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/50"
+            className="fixed inset-0 bg-black/55"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative w-[264px] max-w-[85vw] h-full z-10">{content}</aside>
+          <aside className="relative w-[248px] max-w-[85vw] h-full z-10">{content}</aside>
         </div>
       )}
     </>

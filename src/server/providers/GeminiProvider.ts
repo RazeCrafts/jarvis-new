@@ -1,16 +1,33 @@
 import { GoogleGenAI, ThinkingLevel, type Schema } from '@google/genai';
-import type { ChatMessage, ReasoningDepth, UserSettings } from '../../shared/types.ts';
 import type {
-  GenerateJsonParams,
-  GenerateTextParams,
-  ModelProvider,
-  ProviderHealthResult,
-  StreamCallbacks,
-  StreamChatParams,
-  StreamResult,
+  ChatMessage,
+  GroundingSource,
+  MemoryItem,
+  ReasoningDepth,
+  UserSettings,
+} from '../../shared/types.ts';
+import {
+  formatMemoriesContext,
+  type GenerateJsonParams,
+  type GenerateTextParams,
+  type ModelProvider,
+  type ProviderHealthResult,
+  type StreamCallbacks,
+  type StreamChatParams,
+  type StreamResult,
 } from './ModelProvider.ts';
 
 export const GEMINI_PRIMARY_MODEL = 'gemini-4-hydrogen';
+
+export const GEMINI_CURATED_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-4-argon',
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-pro',
+  'gemini-2.5-flash',
+];
 
 function mapThinkingLevel(depth: ReasoningDepth): ThinkingLevel {
   switch (depth) {
@@ -24,7 +41,10 @@ function mapThinkingLevel(depth: ReasoningDepth): ThinkingLevel {
   }
 }
 
-function buildSystemInstruction(settings: UserSettings): string {
+export function buildAssistantSystemInstruction(
+  settings: UserSettings,
+  memories?: MemoryItem[],
+): string {
   const assistantName = settings.assistantName.trim() || 'JARVIS';
 
   const styleGuide =
@@ -37,9 +57,14 @@ function buildSystemInstruction(settings: UserSettings): string {
   const parts = [
     `You are ${assistantName}, a capable, trustworthy personal AI operating assistant.`,
     styleGuide,
-    'Currently you are running in Phase 2 (web assistant + task orchestrator runtime). You have access to server-side workspace inspection, note/report artifact creation, public HTTPS URL fetching, safe math/JSON evaluation, and structured planning/analysis tools. You do not yet have direct access to the user\'s local Windows filesystem, desktop applications, or external OAuth accounts (Gmail, Drive, Calendar).',
-    'Never pretend or fabricate that you accessed local Windows files, executed OS system commands, or checked external OAuth accounts. If asked to perform an unavailable local or integration action, clearly explain the boundary and offer what can be done here.',
+    'You have access to server-side workspace tools, long-term user-approved memory, downloadable artifact creation, public HTTPS URL fetching, and structured task planning.',
+    'You do not yet have direct access to a local Windows desktop unless a paired Windows Desktop Agent is connected, nor external OAuth accounts (Gmail, Drive, Calendar) until authorized. Never fabricate having performed unavailable local or external actions.',
   ];
+
+  const memoryBlock = settings.memoryEnabled ? formatMemoriesContext(memories) : '';
+  if (memoryBlock) {
+    parts.push(memoryBlock);
+  }
 
   const custom = settings.customInstructions.trim();
   if (custom) {
@@ -49,7 +74,10 @@ function buildSystemInstruction(settings: UserSettings): string {
   return parts.join('\n\n');
 }
 
-function classifyGeminiError(error: unknown): {
+function classifyGeminiError(
+  error: unknown,
+  modelName: string,
+): {
   code:
     | 'MISSING_KEY'
     | 'API_KEY_INVALID'
@@ -71,27 +99,27 @@ function classifyGeminiError(error: unknown): {
     return {
       code: 'API_KEY_INVALID',
       message:
-        'The configured Gemini API key was rejected. Please verify GEMINI_API_KEY in the Settings > Secrets panel.',
+        'The configured Gemini API key was rejected. Please verify GEMINI_API_KEY in Settings > Secrets.',
     };
   }
   if (upper.includes('PERMISSION_DENIED') || upper.includes('403')) {
     return {
       code: 'PERMISSION_DENIED',
       message:
-        'Permission denied by the Gemini API. Please check your GEMINI_API_KEY permissions in Settings > Secrets.',
+        'Permission denied by the Gemini API. Please check GEMINI_API_KEY permissions in Settings > Secrets.',
     };
   }
-  if (upper.includes('RESOURCE_EXHAUSTED') || upper.includes('429')) {
+  if (upper.includes('RESOURCE_EXHAUSTED') || upper.includes('429') || upper.includes('QUOTA')) {
     return {
       code: 'RESOURCE_EXHAUSTED',
       message:
-        'Gemini API quota or rate limit exceeded. Please wait briefly or select a billing-enabled key in Settings > Secrets.',
+        'Gemini API quota or rate limit exceeded (429 RESOURCE_EXHAUSTED).',
     };
   }
   if (upper.includes('NOT_FOUND') || upper.includes('404')) {
     return {
       code: 'NOT_FOUND',
-      message: `Model "${GEMINI_PRIMARY_MODEL}" was not found or is not enabled for this API key.`,
+      message: `Model "${modelName}" was not found or is not enabled for this API key.`,
     };
   }
   if (
@@ -101,8 +129,7 @@ function classifyGeminiError(error: unknown): {
   ) {
     return {
       code: 'SERVICE_UNAVAILABLE',
-      message:
-        'Gemini 4 Hydrogen is temporarily experiencing high demand. Please retry in a moment.',
+      message: `${modelName} is temporarily experiencing high demand (503 UNAVAILABLE).`,
     };
   }
   return {
@@ -129,18 +156,53 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export interface GeminiProviderOptions {
+  id?: string;
+  name?: string;
+  envKey?: string;
+  defaultModel?: string;
+  models?: string[];
+  capabilities?: string[];
+  speedTier?: 'fast' | 'balanced' | 'deep';
+  isCustom?: boolean;
+}
+
 export class GeminiProvider implements ModelProvider {
-  readonly id = 'gemini';
-  readonly name = 'Google Gemini';
-  readonly defaultModel = GEMINI_PRIMARY_MODEL;
+  readonly id: string;
+  readonly name: string;
+  readonly defaultModel: string;
+  readonly models: string[];
+  readonly apiFormat = 'gemini' as const;
+  readonly envKeyHint: string;
+  readonly requiresApiKey = true;
+  readonly speedTier: 'fast' | 'balanced' | 'deep';
+  readonly isCustom?: boolean;
+  readonly capabilities: string[];
+
+  constructor(opts: GeminiProviderOptions = {}) {
+    this.id = opts.id ?? 'gemini';
+    this.name = opts.name ?? 'Google Gemini';
+    this.envKeyHint = opts.envKey ?? 'GEMINI_API_KEY';
+    this.defaultModel = opts.defaultModel ?? GEMINI_PRIMARY_MODEL;
+    this.models = opts.models ?? GEMINI_CURATED_MODELS;
+    this.speedTier = opts.speedTier ?? 'deep';
+    this.isCustom = opts.isCustom;
+    this.capabilities = opts.capabilities ?? [
+      'reasoning',
+      'coding',
+      'planning',
+      'writing',
+      'fast',
+    ];
+  }
 
   private createClient(): GoogleGenAI {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env[this.envKeyHint];
     if (!apiKey || !apiKey.trim()) {
-      throw new Error('MISSING_GEMINI_API_KEY');
+      throw new Error(`MISSING_${this.envKeyHint}`);
     }
     return new GoogleGenAI({
-      apiKey,
+      apiKey: apiKey.trim(),
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -151,19 +213,40 @@ export class GeminiProvider implements ModelProvider {
 
   isConfigured(): boolean {
     return Boolean(
-      process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0,
+      process.env[this.envKeyHint] && process.env[this.envKeyHint]!.trim().length > 0,
     );
   }
 
-  async healthCheck(): Promise<ProviderHealthResult> {
+  async listModels(): Promise<string[]> {
+    if (!this.isConfigured()) return this.models;
+    try {
+      const ai = this.createClient();
+      const pager = await ai.models.list();
+      const discovered: string[] = [];
+      for await (const m of pager) {
+        const rawName = (m as { name?: string }).name ?? '';
+        const clean = rawName.replace(/^models\//, '').trim();
+        if (clean && clean.includes('gemini')) {
+          discovered.push(clean);
+        }
+        if (discovered.length >= 30) break;
+      }
+      return Array.from(new Set([this.defaultModel, ...this.models, ...discovered]));
+    } catch {
+      return this.models;
+    }
+  }
+
+  async healthCheck(model?: string): Promise<ProviderHealthResult> {
+    const targetModel = model?.trim() || this.defaultModel;
     if (!this.isConfigured()) {
       return {
         ok: false,
         configured: false,
-        model: this.defaultModel,
+        providerId: this.id,
+        model: targetModel,
         code: 'MISSING_KEY',
-        message:
-          'GEMINI_API_KEY is not set on the server. Configure it in Settings > Secrets.',
+        message: `${this.envKeyHint} is not set on the server. Configure it in Settings > Secrets.`,
       };
     }
 
@@ -171,7 +254,7 @@ export class GeminiProvider implements ModelProvider {
     try {
       const ai = this.createClient();
       const response = await ai.models.generateContent({
-        model: this.defaultModel,
+        model: targetModel,
         contents: 'Reply with a single word: Ready.',
         config: {
           thinkingConfig: {
@@ -184,18 +267,20 @@ export class GeminiProvider implements ModelProvider {
       return {
         ok: true,
         configured: true,
-        model: this.defaultModel,
+        providerId: this.id,
+        model: targetModel,
         latencyMs,
         message: text
-          ? `Connected to ${this.defaultModel} (${latencyMs} ms).`
-          : `Connected to ${this.defaultModel}.`,
+          ? `Connected to ${targetModel} (${latencyMs} ms).`
+          : `Connected to ${targetModel}.`,
       };
     } catch (error) {
-      const classified = classifyGeminiError(error);
+      const classified = classifyGeminiError(error, targetModel);
       return {
         ok: false,
         configured: true,
-        model: this.defaultModel,
+        providerId: this.id,
+        model: targetModel,
         latencyMs: Date.now() - start,
         code: classified.code,
         message: classified.message,
@@ -207,9 +292,10 @@ export class GeminiProvider implements ModelProvider {
     params: StreamChatParams,
     callbacks: StreamCallbacks,
   ): Promise<StreamResult> {
+    const targetModel = params.model?.trim() || this.defaultModel;
     if (!this.isConfigured()) {
       throw new Error(
-        'GEMINI_API_KEY is not configured on the server. Add it in the Settings > Secrets panel to enable JARVIS responses.',
+        `${this.envKeyHint} is not configured on the server. Add it in Settings > Secrets to enable responses.`,
       );
     }
 
@@ -225,36 +311,59 @@ export class GeminiProvider implements ModelProvider {
       parts: [{ text: m.content }],
     }));
 
-    const systemInstruction = buildSystemInstruction(params.settings);
+    const systemInstruction = buildAssistantSystemInstruction(
+      params.settings,
+      params.memories,
+    );
     const thinkingLevel = mapThinkingLevel(params.settings.reasoningDepth);
 
-    const maxAttempts = 3;
+    const maxAttempts = 2;
     let lastError: unknown;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (params.signal?.aborted) {
         return {
           text: '',
-          model: this.defaultModel,
+          model: targetModel,
+          providerId: this.id,
           latencyMs: Date.now() - start,
           aborted: true,
         };
       }
 
       try {
-        const stream = await ai.models.generateContentStream({
-          model: this.defaultModel,
-          contents,
-          config: {
-            systemInstruction,
-            thinkingConfig: {
-              thinkingLevel,
-            },
+        const config: Record<string, unknown> = {
+          systemInstruction,
+          thinkingConfig: {
+            thinkingLevel,
           },
+        };
+
+        if (params.groundingMode === 'google_search') {
+          config.tools = [{ googleSearch: {} }];
+        } else if (params.groundingMode === 'google_maps') {
+          config.tools = [{ googleMaps: {} }];
+          if (params.userLocation) {
+            config.toolConfig = {
+              retrievalConfig: {
+                latLng: {
+                  latitude: params.userLocation.latitude,
+                  longitude: params.userLocation.longitude,
+                },
+              },
+            };
+          }
+        }
+
+        const stream = await ai.models.generateContentStream({
+          model: targetModel,
+          contents,
+          config: config as never,
         });
 
         let fullText = '';
         let aborted = false;
+        const sourceMap = new Map<string, GroundingSource>();
 
         for await (const chunk of stream) {
           if (params.signal?.aborted) {
@@ -266,144 +375,171 @@ export class GeminiProvider implements ModelProvider {
             fullText += delta;
             callbacks.onDelta(delta);
           }
+
+          const rawChunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks as
+            | Array<{
+                web?: { uri?: string; title?: string };
+                maps?: {
+                  uri?: string;
+                  title?: string;
+                  placeAnswerSources?: {
+                    reviewSnippets?: Array<{
+                      googleMapsUri?: string;
+                      title?: string;
+                      authorAttribution?: { displayName?: string };
+                    }>;
+                  };
+                };
+              }>
+            | undefined;
+
+          if (rawChunks && rawChunks.length > 0) {
+            for (const gc of rawChunks) {
+              if (gc.web?.uri) {
+                sourceMap.set(`web:${gc.web.uri}`, {
+                  kind: 'web',
+                  title: gc.web.title || gc.web.uri,
+                  uri: gc.web.uri,
+                });
+              }
+              if (gc.maps?.uri) {
+                sourceMap.set(`maps:${gc.maps.uri}`, {
+                  kind: 'maps',
+                  title: gc.maps.title || 'Google Maps Place',
+                  uri: gc.maps.uri,
+                });
+              }
+              for (const rev of gc.maps?.placeAnswerSources?.reviewSnippets ?? []) {
+                if (rev.googleMapsUri) {
+                  sourceMap.set(`rev:${rev.googleMapsUri}`, {
+                    kind: 'review',
+                    title: rev.title || gc.maps?.title || 'Google Maps Review',
+                    uri: rev.googleMapsUri,
+                    snippet: rev.authorAttribution?.displayName
+                      ? `Review by ${rev.authorAttribution.displayName}`
+                      : undefined,
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        const groundingSources = Array.from(sourceMap.values());
+        if (groundingSources.length > 0) {
+          callbacks.onGrounding?.(groundingSources);
         }
 
         return {
           text: fullText,
-          model: this.defaultModel,
+          model: targetModel,
+          providerId: this.id,
           latencyMs: Date.now() - start,
           aborted,
+          groundingSources: groundingSources.length > 0 ? groundingSources : undefined,
         };
       } catch (error) {
         if (params.signal?.aborted) {
           return {
             text: '',
-            model: this.defaultModel,
+            model: targetModel,
+            providerId: this.id,
             latencyMs: Date.now() - start,
             aborted: true,
           };
         }
         lastError = error;
-        const classified = classifyGeminiError(error);
-        const isTransient = classified.code === 'SERVICE_UNAVAILABLE';
-        if (isTransient && attempt < maxAttempts - 1) {
-          await sleep(800 * (attempt + 1), params.signal).catch(() => {});
+        const classified = classifyGeminiError(error, targetModel);
+        if (classified.code === 'SERVICE_UNAVAILABLE' && attempt < maxAttempts - 1) {
+          await sleep(600, params.signal).catch(() => {});
           continue;
         }
         throw new Error(classified.message);
       }
     }
 
-    const classified = classifyGeminiError(lastError);
+    const classified = classifyGeminiError(lastError, targetModel);
     throw new Error(classified.message);
   }
 
   async generateText(
     params: GenerateTextParams,
-  ): Promise<{ text: string; model: string; latencyMs: number }> {
+  ): Promise<{ text: string; model: string; providerId: string; latencyMs: number }> {
+    const targetModel = params.model?.trim() || this.defaultModel;
     if (!this.isConfigured()) {
       throw new Error(
-        'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to run JARVIS Brain tasks.',
+        `${this.envKeyHint} is not configured on the server. Add it in Settings > Secrets.`,
       );
     }
 
     const start = Date.now();
     const ai = this.createClient();
     const thinkingLevel = mapThinkingLevel(params.reasoningDepth ?? 'medium');
-    const maxAttempts = 3;
-    let lastError: unknown;
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const response = await ai.models.generateContent({
+        model: targetModel,
+        contents: params.prompt,
+        config: {
+          systemInstruction: params.systemInstruction,
+          thinkingConfig: { thinkingLevel },
+        },
+      });
+      return {
+        text: (response.text ?? '').trim(),
+        model: targetModel,
+        providerId: this.id,
+        latencyMs: Date.now() - start,
+      };
+    } catch (error) {
       if (params.signal?.aborted) {
         throw new Error('Task execution aborted');
       }
-      try {
-        const response = await ai.models.generateContent({
-          model: this.defaultModel,
-          contents: params.prompt,
-          config: {
-            systemInstruction: params.systemInstruction,
-            thinkingConfig: { thinkingLevel },
-          },
-        });
-        return {
-          text: (response.text ?? '').trim(),
-          model: this.defaultModel,
-          latencyMs: Date.now() - start,
-        };
-      } catch (error) {
-        if (params.signal?.aborted) {
-          throw new Error('Task execution aborted');
-        }
-        lastError = error;
-        const classified = classifyGeminiError(error);
-        if (classified.code === 'SERVICE_UNAVAILABLE' && attempt < maxAttempts - 1) {
-          await sleep(800 * (attempt + 1), params.signal).catch(() => {});
-          continue;
-        }
-        throw new Error(classified.message);
-      }
+      throw new Error(classifyGeminiError(error, targetModel).message);
     }
-
-    const classified = classifyGeminiError(lastError);
-    throw new Error(classified.message);
   }
 
   async generateJson<T>(
     params: GenerateJsonParams,
-  ): Promise<{ data: T; model: string; latencyMs: number }> {
+  ): Promise<{ data: T; model: string; providerId: string; latencyMs: number }> {
+    const targetModel = params.model?.trim() || this.defaultModel;
     if (!this.isConfigured()) {
       throw new Error(
-        'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to use JARVIS Brain planning.',
+        `${this.envKeyHint} is not configured on the server. Add it in Settings > Secrets.`,
       );
     }
 
     const start = Date.now();
     const ai = this.createClient();
     const thinkingLevel = mapThinkingLevel(params.reasoningDepth ?? 'medium');
-    const maxAttempts = 3;
-    let lastError: unknown;
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const response = await ai.models.generateContent({
+        model: targetModel,
+        contents: params.prompt,
+        config: {
+          systemInstruction: params.systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: params.responseSchema as unknown as Schema,
+          thinkingConfig: { thinkingLevel },
+        },
+      });
+      const raw = (response.text ?? '').trim();
+      const parsed = JSON.parse(raw) as T;
+      return {
+        data: parsed,
+        model: targetModel,
+        providerId: this.id,
+        latencyMs: Date.now() - start,
+      };
+    } catch (error) {
       if (params.signal?.aborted) {
         throw new Error('Task execution aborted');
       }
-      try {
-        const response = await ai.models.generateContent({
-          model: this.defaultModel,
-          contents: params.prompt,
-          config: {
-            systemInstruction: params.systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: params.responseSchema as unknown as Schema,
-            thinkingConfig: { thinkingLevel },
-          },
-        });
-        const raw = (response.text ?? '').trim();
-        const parsed = JSON.parse(raw) as T;
-        return {
-          data: parsed,
-          model: this.defaultModel,
-          latencyMs: Date.now() - start,
-        };
-      } catch (error) {
-        if (params.signal?.aborted) {
-          throw new Error('Task execution aborted');
-        }
-        lastError = error;
-        const classified = classifyGeminiError(error);
-        if (classified.code === 'SERVICE_UNAVAILABLE' && attempt < maxAttempts - 1) {
-          await sleep(800 * (attempt + 1), params.signal).catch(() => {});
-          continue;
-        }
-        if (error instanceof SyntaxError) {
-          throw new Error('Model returned malformed JSON for structured plan.');
-        }
-        throw new Error(classified.message);
+      if (error instanceof SyntaxError) {
+        throw new Error('Model returned malformed JSON for structured plan.');
       }
+      throw new Error(classifyGeminiError(error, targetModel).message);
     }
-
-    const classified = classifyGeminiError(lastError);
-    throw new Error(classified.message);
   }
 }

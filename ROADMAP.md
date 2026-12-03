@@ -6,48 +6,40 @@
 - Modular Express + Vite full-stack server architecture (`server.ts`)
 - `ModelProvider` and `StorageAdapter` abstractions
 
-## Phase 1 — First Functional Version [Implemented & Verified]
-- Desktop-first collapsible sidebar navigation & responsive layout
-- Home screen with command box, quick-start prompts, recent activity, and customizable widgets
-- Assistant workspace with real `gemini-4-hydrogen` SSE streaming, stop generation, and retry/error handling
-- Persistent conversations and user personalization settings via server-side storage
-- Customizable Dark / Light / System themes, 5 accent colors, interface density, and assistant persona settings
-- Live Gemini connection check in Connections
+## Phase 1 — Open-Assistant Studio & Core Assistant [Implemented & Verified]
+- Airy open-assistant workspace with collapsible slim rail, minimal top bar, `Cmd/Ctrl + K` Command Palette, and slide-over Threads & Tasks drawers
+- Theme Studio featuring 6 curated themes (`Obsidian`, `Midnight`, `Forest`, `Paper`, `Nordic`, `System`), 8 accent tones, 3 font pairings (`Modern Studio`, `Editorial Serif`, `Technical Mono`), and 3 density modes
+- Real streaming conversations, stop generation, regenerate, and persistent thread management
 
 ## Phase 2 — The JARVIS Brain [Implemented]
-- Intent recognition (`IntentProcessor`) via structured Gemini JSON classification
-- Structured multi-step task planning (`Planner`) bound to registered tools
-- Unified tool interface & `ToolRegistry` with 7 safe Phase 2 tools (workspace inspection, SSRF-protected public URL fetch, safe math parser, AI synthesis, downloadable artifact generator, explicit-confirmation conversation save)
-- `PermissionBroker` enforcing 4 permission tiers (`read_only`, `prepare_only`, `approved_execution`, `explicit_confirmation`) and configurable `balanced` / `strict` approval policy
-- Persistent `TaskManager` supporting `draft`, `planned`, `waiting_for_approval`, `running`, `paused`, `completed`, `failed`, `cancelled`, startup recovery, execution logs, and `VerificationService`
-- Dedicated `Tasks` workspace UI + `Plan as Task` integration in Home and Assistant
+- Intent recognition (`IntentProcessor`), structured multi-step `Planner`, `PermissionBroker`, `VerificationService`, and persistent `TaskManager`
+- `ToolRegistry` with 7 safe built-in tools + dynamic custom skill integration
 
-## Phase 3 — Windows Desktop Agent & Tauri Packaging [Planned]
-- Separate paired Windows local agent with strict allowlist
-- Application launching, window detection, UI Automation, and safe file operations
-- Tauri desktop packaging for Windows
+## Phase 3 — Windows Desktop Agent & Tauri Packaging [Bridge Prepared]
+- Scoped one-time pairing token & capability allowlist management (`DesktopPairingRecord`, `/api/pairings`, Connections UI)
+- Requires the separate local Windows/Tauri companion executable for real OS control
 
-## Phase 4 — Multi-Model System [Planned]
-- OpenAI, Anthropic Claude, xAI Grok, and local model adapters
-- Intelligent task-based model routing, fallback, and cost/usage tracking
+## Phase 4 — Multi-Model System [Implemented & Verified]
+- `ModelRouter` supporting 15+ built-in AI providers plus custom OpenAI/Anthropic/Gemini-compatible endpoints via server-side environment secrets (and keyless Ollama/LM Studio)
+- Global `ModelsBar`, live `/models` discovery, task-based routing matrix (`auto_route`, `ask_confirm`, `manual`), automatic quota/429 failover with cooldowns, Side-by-Side Model Compare Arena, and persistent usage/latency ledger (`/api/usage`)
 
-## Phase 5 — Memory [Planned]
-- Inspectable, editable, deletable long-term preferences, project memory, and knowledge store
+## Phase 5 — Long-Term Memory [Implemented]
+- `MemoryManager` + `/api/memories` CRUD with categories (`preference`, `project`, `fact`, `task_summary`)
+- Inspectable, editable, toggleable, and injectable into Assistant and Planner context
 
-## Phase 6 — Advanced Browser & Computer Use [Planned]
-- Isolated Playwright browser workflows and verified visual computer-use fallbacks
+## Phase 6 & 7 — Specialist Delegation & Web Context [Implemented]
+- Specialist role assignment (`Researcher`, `Analyst`, `Coder`, `Writer`, `Verifier`, `Operator`) on task steps
+- SSRF-protected public web page fetch (`web_fetch_url`) with untrusted-content isolation
 
-## Phase 7 — Multi-Agent System [Planned]
-- Coordinated specialist agents (Research, Coding, Browser, File, Verification)
+## Phase 8 — Google Workspace & MCP Integrations [Prepared]
+- Honest readiness surface in Connections awaiting Google Workspace OAuth consent or MCP server configuration
 
-## Phase 8 — Google & External Integrations [Planned]
-- OAuth integrations for Gmail, Drive, Calendar, Docs, Sheets, Slides, Tasks, and MCP servers
+## Phase 9 — Voice [Implemented — Web Speech]
+- Real browser Web Speech API push-to-talk dictation in Home and Assistant + optional `speechSynthesis` read-aloud
 
-## Phase 9 — Voice [Planned]
-- Gemini Live API real-time conversational voice, push-to-talk, and interruption handling
+## Phase 10 — Automations & Briefings [Implemented]
+- `AutomationEngine` + `/api/automations` CRUD, `Run Now` execution via `TaskManager`, and active-server cadence scheduler
 
-## Phase 10 — Automations & Proactive Features [Planned]
-- Durable background scheduler, event triggers, and morning/evening briefings
-
-## Phase 11 — Advanced Expansion [Planned]
-- Persistent cloud workspace, custom skill builder, and future mobile companion API
+## Phase 11 — Custom Skills & Deliverables Library [Implemented]
+- `SkillManager` creating reusable `skill_*` tools dynamically registered into `ToolRegistry`
+- Unified Library, Memory & Deliverables view with real artifact downloads

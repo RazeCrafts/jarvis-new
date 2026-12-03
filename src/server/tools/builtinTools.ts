@@ -454,6 +454,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
           prompt,
           systemInstruction: `You are ${ctx.settings.assistantName || 'JARVIS'} executing a structured reasoning step. Be accurate, clear, and practical.`,
           reasoningDepth: ctx.settings.reasoningDepth,
+          providerId: ctx.settings.preferredProvider,
           signal: ctx.signal,
         });
 
@@ -505,6 +506,7 @@ export function registerBuiltinTools(registry: ToolRegistry): void {
           const generated = await ctx.provider.generateText({
             prompt: `${contentPrompt}\n\nContext from completed steps:\n${prior || '(none)'}\n\nReturn ONLY the deliverable content in ${format} format.`,
             reasoningDepth: ctx.settings.reasoningDepth,
+            providerId: ctx.settings.preferredProvider,
             signal: ctx.signal,
           });
           content = generated.text;

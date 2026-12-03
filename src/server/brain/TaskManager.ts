@@ -40,7 +40,7 @@ export class TaskManager {
     private readonly provider: ModelProvider,
     private readonly registry: ToolRegistry,
   ) {
-    this.planner = new Planner(provider, registry);
+    this.planner = new Planner(provider, registry, storage);
     this.verifier = new VerificationService(provider);
   }
 
@@ -131,6 +131,7 @@ export class TaskManager {
     task.currentStepIndex = 0;
     task.status = 'planned';
     task.model = plan.model;
+    task.providerId = plan.providerId;
     task.errorMessage = undefined;
     task.verification = undefined;
     task.finalSummary = undefined;

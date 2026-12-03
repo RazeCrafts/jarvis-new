@@ -109,6 +109,8 @@ export class VerificationService {
       systemInstruction: `You are the Verification Agent for ${settings.assistantName || 'JARVIS'}. Never mark a task passed if outputs are incomplete or fabricated.`,
       responseSchema: VERIFY_SCHEMA,
       reasoningDepth: 'medium',
+      providerId: settings.preferredProvider,
+      taskType: 'planning_verification',
       signal,
     });
 

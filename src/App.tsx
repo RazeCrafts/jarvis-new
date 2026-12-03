@@ -1,32 +1,71 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Menu } from 'lucide-react';
+import { AlertTriangle, Command, Menu, Palette, X } from 'lucide-react';
 import { jarvisApi } from './client/api';
-import { applyAppearance } from './client/theme';
+import { applyAppearance, THEME_PRESETS } from './client/theme';
 import { AssistantView } from './components/AssistantView';
+import { AutomationsView } from './components/AutomationsView';
+import { CommandPalette } from './components/CommandPalette';
 import { ConnectionsView } from './components/ConnectionsView';
+import { CreativeStudioView } from './components/CreativeStudioView';
 import { HomeView } from './components/HomeView';
-import { PlannedSectionView } from './components/PlannedSectionView';
+import { LibraryMemoryView } from './components/LibraryMemoryView';
+import { LiveStudioView } from './components/LiveStudioView';
+import { MapsView } from './components/MapsView';
+import { ModelsBar } from './components/ModelsBar';
+import { ResearchDecideView } from './components/ResearchDecideView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { TasksView } from './components/TasksView';
+import { WorldsStudioView } from './components/WorldsStudioView';
+import { useFirebase } from './lib/firebase';
 import {
   DEFAULT_USER_SETTINGS,
+  type AutomationCadence,
+  type AutomationWorkflow,
   type ChatMessage,
   type Conversation,
   type ConversationSummary,
+  type CustomSkill,
+  type DesktopPairingRecord,
+  type GroundingMode,
   type HealthInfo,
   type HomeWidgetConfig,
+  type MemoryCategory,
+  type MemoryItem,
   type NavSection,
+  type PermissionLevel,
   type ProviderStatus,
+  type RoutingTaskType,
   type TaskRecord,
   type TaskSummary,
+  type ThemeMode,
   type ToolInfo,
+  type UsageRecord,
   type UserSettings,
 } from './shared/types';
 
+const SECTION_TITLES: Record<NavSection, string> = {
+  home: 'Studio Home',
+  assistant: 'Assistant',
+  live: 'Live Voice, Translate & Audio',
+  studio: 'Creative Media & Document Studio',
+  research: 'Deep Research & Decisions',
+  maps: 'Maps, Places & Routes',
+  worlds: '3D Game, Craft & Genie Worlds',
+  tasks: 'Task Orchestrator',
+  automations: 'Automations & Briefings',
+  library: 'Library, Memory & Smart Search',
+  connections: 'Connections & Models',
+  settings: 'Theme Studio & Settings',
+};
+
 export default function App() {
+  const { syncThemeToCloud } = useFirebase();
   const [activeSection, setActiveSection] = useState<NavSection>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [gmpQuotaMessage, setGmpQuotaMessage] = useState<string | null>(null);
 
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
   const [health, setHealth] = useState<HealthInfo | null>(null);
@@ -40,6 +79,12 @@ export default function App() {
   const [taskBusy, setTaskBusy] = useState(false);
   const [taskError, setTaskError] = useState<string | null>(null);
 
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [skills, setSkills] = useState<CustomSkill[]>([]);
+  const [automations, setAutomations] = useState<AutomationWorkflow[]>([]);
+  const [usage, setUsage] = useState<UsageRecord[]>([]);
+  const [pairings, setPairings] = useState<DesktopPairingRecord[]>([]);
+
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -47,14 +92,41 @@ export default function App() {
   const [streamError, setStreamError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  // Google Maps Platform quota / auth warning banner listener
   useEffect(() => {
-    applyAppearance(settings.theme, settings.accentColor);
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      setGmpQuotaMessage(
+        detail?.message ||
+          'Google Maps Platform quota or API key authorization limit reached. Check billing or key restrictions in Google Cloud Console.',
+      );
+    };
+    window.addEventListener('gmp-quota-exceeded', handler);
+    return () => window.removeEventListener('gmp-quota-exceeded', handler);
+  }, []);
+
+  // Apply theme, accent & typography tokens whenever appearance settings change
+  useEffect(() => {
+    applyAppearance(settings.theme, settings.accentColor, settings.fontStyle);
     if (settings.theme !== 'system' || !window.matchMedia) return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = () => applyAppearance('system', settings.accentColor);
+    const handler = () =>
+      applyAppearance('system', settings.accentColor, settings.fontStyle);
     media.addEventListener('change', handler);
     return () => media.removeEventListener('change', handler);
-  }, [settings.theme, settings.accentColor]);
+  }, [settings.theme, settings.accentColor, settings.fontStyle]);
+
+  // Global Cmd/Ctrl+K Command Palette shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const refreshConversations = useCallback(async () => {
     const res = await jarvisApi.listConversations();
@@ -72,6 +144,17 @@ export default function App() {
     return res.tasks;
   }, []);
 
+  const refreshConnections = useCallback(async () => {
+    const [h, p, u] = await Promise.all([
+      jarvisApi.getHealth(),
+      jarvisApi.getProviders(),
+      jarvisApi.listUsage(),
+    ]);
+    setHealth(h);
+    setProviders(p.providers);
+    setUsage(u.usage);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
@@ -83,6 +166,11 @@ export default function App() {
           loadedConvs,
           loadedTasks,
           loadedTools,
+          loadedMemories,
+          loadedSkills,
+          loadedAutomations,
+          loadedUsage,
+          loadedPairings,
         ] = await Promise.all([
           jarvisApi.getSettings(),
           jarvisApi.getHealth(),
@@ -90,6 +178,11 @@ export default function App() {
           jarvisApi.listConversations(),
           jarvisApi.listTasks(),
           jarvisApi.getTools(),
+          jarvisApi.listMemories(),
+          jarvisApi.listSkills(),
+          jarvisApi.listAutomations(),
+          jarvisApi.listUsage(),
+          jarvisApi.listPairings(),
         ]);
 
         if (cancelled) return;
@@ -99,6 +192,11 @@ export default function App() {
         setConversations(loadedConvs.conversations);
         setTasks(loadedTasks.tasks);
         setTools(loadedTools.tools);
+        setMemories(loadedMemories.memories);
+        setSkills(loadedSkills.skills);
+        setAutomations(loadedAutomations.automations);
+        setUsage(loadedUsage.usage);
+        setPairings(loadedPairings.pairings);
 
         if (loadedConvs.conversations.length > 0) {
           const latest = await jarvisApi.getConversation(loadedConvs.conversations[0].id);
@@ -126,7 +224,7 @@ export default function App() {
     };
   }, []);
 
-  // Poll live running tasks so progress, approvals, and verification update automatically
+  // Poll live running tasks
   const hasRunningTask =
     activeTask?.status === 'running' || tasks.some((t) => t.status === 'running');
 
@@ -145,6 +243,9 @@ export default function App() {
     try {
       const saved = await jarvisApi.updateSettings(patch);
       setSettings(saved);
+      if (patch.theme) {
+        void syncThemeToCloud(patch.theme).catch(() => {});
+      }
     } catch (error) {
       setStreamError(
         error instanceof Error ? error.message : 'Failed to save settings.',
@@ -198,6 +299,7 @@ export default function App() {
     setConversations([]);
   };
 
+  // --- Task Actions ---
   const handleSelectTask = async (id: string) => {
     setTaskError(null);
     try {
@@ -339,10 +441,105 @@ export default function App() {
     }
   };
 
+  // --- Memories, Skills, Automations, Pairings ---
+  const handleCreateMemory = async (payload: {
+    category: MemoryCategory;
+    title: string;
+    content: string;
+  }) => {
+    const created = await jarvisApi.createMemory(payload);
+    setMemories((prev) => [created, ...prev]);
+    return created;
+  };
+
+  const handleUpdateMemory = async (
+    id: string,
+    patch: Partial<Pick<MemoryItem, 'category' | 'title' | 'content' | 'enabled'>>,
+  ) => {
+    const updated = await jarvisApi.updateMemory(id, patch);
+    setMemories((prev) => prev.map((m) => (m.id === id ? updated : m)));
+  };
+
+  const handleDeleteMemory = async (id: string) => {
+    await jarvisApi.deleteMemory(id);
+    setMemories((prev) => prev.filter((m) => m.id !== id));
+  };
+
+  const handleCreateSkill = async (payload: {
+    label: string;
+    description: string;
+    instructionTemplate: string;
+    permissionLevel?: PermissionLevel;
+  }) => {
+    const created = await jarvisApi.createSkill(payload);
+    setSkills((prev) => [created, ...prev]);
+    const refreshedTools = await jarvisApi.getTools();
+    setTools(refreshedTools.tools);
+  };
+
+  const handleToggleSkill = async (id: string, enabled: boolean) => {
+    const updated = await jarvisApi.toggleSkill(id, enabled);
+    setSkills((prev) => prev.map((s) => (s.id === id ? updated : s)));
+    const refreshedTools = await jarvisApi.getTools();
+    setTools(refreshedTools.tools);
+  };
+
+  const handleDeleteSkill = async (id: string) => {
+    await jarvisApi.deleteSkill(id);
+    setSkills((prev) => prev.filter((s) => s.id !== id));
+    const refreshedTools = await jarvisApi.getTools();
+    setTools(refreshedTools.tools);
+  };
+
+  const handleCreateAutomation = async (payload: {
+    name: string;
+    description?: string;
+    goalPrompt: string;
+    cadence?: AutomationCadence;
+  }) => {
+    const created = await jarvisApi.createAutomation(payload);
+    setAutomations((prev) => [created, ...prev]);
+  };
+
+  const handleToggleAutomation = async (id: string, enabled: boolean) => {
+    const updated = await jarvisApi.toggleAutomation(id, enabled);
+    setAutomations((prev) => prev.map((a) => (a.id === id ? updated : a)));
+  };
+
+  const handleRunAutomation = async (id: string) => {
+    const res = await jarvisApi.runAutomation(id);
+    setAutomations((prev) => prev.map((a) => (a.id === id ? res.automation : a)));
+    setActiveTask(res.task);
+    await refreshTasks(res.task.id);
+    setActiveSection('tasks');
+  };
+
+  const handleDeleteAutomation = async (id: string) => {
+    await jarvisApi.deleteAutomation(id);
+    setAutomations((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  const handleCreatePairing = async (deviceName: string, allowedCapabilities: string[]) => {
+    const res = await jarvisApi.createPairing({ deviceName, allowedCapabilities });
+    setPairings((prev) => [res.pairing, ...prev]);
+    return res.oneTimeToken;
+  };
+
+  const handleDeletePairing = async (id: string) => {
+    await jarvisApi.deletePairing(id);
+    setPairings((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  // --- Assistant Streaming ---
   const runStream = async (options: {
     conversationId?: string;
     message?: string;
     regenerate?: boolean;
+    providerId?: string;
+    model?: string;
+    taskType?: RoutingTaskType;
+    groundingMode?: GroundingMode;
+    userLocation?: { latitude: number; longitude: number };
   }) => {
     if (isStreaming) return;
     setStreamError(null);
@@ -390,7 +587,15 @@ export default function App() {
         content: '',
         createdAt: now,
         status: 'streaming',
-        model: health?.activeModel ?? 'gemini-4-hydrogen',
+        providerId:
+          options.providerId && options.providerId !== 'auto'
+            ? options.providerId
+            : undefined,
+        model:
+          options.model && options.model !== 'auto'
+            ? options.model
+            : health?.activeModel ?? 'gemini-4-hydrogen',
+        groundingMode: options.groundingMode,
       };
       base.messages.push(placeholderAssistant);
       return base;
@@ -402,19 +607,33 @@ export default function App() {
           conversationId: options.conversationId,
           message: options.message,
           regenerate: options.regenerate,
+          providerId: options.providerId,
+          model: options.model,
+          taskType: options.taskType,
+          groundingMode: options.groundingMode,
+          userLocation: options.userLocation,
           signal: controller.signal,
         },
         {
           onMeta: (meta) => {
-            setActiveConversation((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    id: meta.conversationId,
-                    title: meta.conversationTitle,
-                  }
-                : prev,
-            );
+            setActiveConversation((prev) => {
+              if (!prev) return prev;
+              const nextMessages = [...prev.messages];
+              const lastIdx = nextMessages.length - 1;
+              if (lastIdx >= 0 && nextMessages[lastIdx].role === 'assistant') {
+                nextMessages[lastIdx] = {
+                  ...nextMessages[lastIdx],
+                  providerId: meta.providerId,
+                  model: meta.model,
+                };
+              }
+              return {
+                ...prev,
+                id: meta.conversationId,
+                title: meta.conversationTitle,
+                messages: nextMessages,
+              };
+            });
           },
           onDelta: (delta) => {
             setActiveConversation((prev) => {
@@ -425,6 +644,20 @@ export default function App() {
                 nextMessages[lastIdx] = {
                   ...nextMessages[lastIdx],
                   content: nextMessages[lastIdx].content + delta,
+                };
+              }
+              return { ...prev, messages: nextMessages };
+            });
+          },
+          onGrounding: (sources) => {
+            setActiveConversation((prev) => {
+              if (!prev) return prev;
+              const nextMessages = [...prev.messages];
+              const lastIdx = nextMessages.length - 1;
+              if (lastIdx >= 0 && nextMessages[lastIdx].role === 'assistant') {
+                nextMessages[lastIdx] = {
+                  ...nextMessages[lastIdx],
+                  groundingSources: sources,
                 };
               }
               return { ...prev, messages: nextMessages };
@@ -484,20 +717,40 @@ export default function App() {
     } finally {
       abortRef.current = null;
       setIsStreaming(false);
-      await refreshConversations().catch(() => {});
+      await Promise.all([
+        refreshConversations().catch(() => {}),
+        refreshConnections().catch(() => {}),
+      ]);
     }
   };
 
-  const handleStartPromptFromHome = (prompt: string) => {
+  const handleStartPromptFromHome = (
+    prompt: string,
+    providerId?: string,
+    model?: string,
+    taskType?: RoutingTaskType,
+  ) => {
     setActiveConversation(null);
     setActiveSection('assistant');
-    void runStream({ message: prompt });
+    void runStream({ message: prompt, providerId, model, taskType });
   };
 
-  const handleSendInAssistant = (message: string) => {
+  const handleSendInAssistant = (
+    message: string,
+    providerId?: string,
+    model?: string,
+    taskType?: RoutingTaskType,
+    groundingMode?: GroundingMode,
+    userLocation?: { latitude: number; longitude: number },
+  ) => {
     void runStream({
       conversationId: activeConversation?.id,
       message,
+      providerId,
+      model,
+      taskType,
+      groundingMode,
+      userLocation,
     });
   };
 
@@ -517,27 +770,37 @@ export default function App() {
     (t) => t.status === 'running' || t.status === 'waiting_for_approval',
   ).length;
 
+  const activeThemeLabel =
+    THEME_PRESETS.find((t) => t.id === settings.theme)?.label ?? 'Obsidian';
+
+  const densityClass =
+    settings.density === 'compact'
+      ? 'text-[13.5px]'
+      : settings.density === 'spacious'
+        ? 'text-[15px]'
+        : 'text-[14px]';
+
   if (bootLoading) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[#F8F9FB] dark:bg-[#0B0D11] text-slate-600 dark:text-slate-300 text-sm">
-        Loading JARVIS workspace...
+      <div className="h-screen w-screen flex items-center justify-center bg-[var(--canvas-bg)] text-[var(--text-secondary)] text-sm">
+        Opening JARVIS studio...
       </div>
     );
   }
 
   if (bootError) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[#F8F9FB] dark:bg-[#0B0D11] p-6">
-        <div className="max-w-md rounded-xl border border-red-200 dark:border-red-500/30 bg-white dark:bg-[#12151C] p-6 space-y-3">
-          <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+      <div className="h-screen w-screen flex items-center justify-center bg-[var(--canvas-bg)] p-6">
+        <div className="max-w-md rounded-2xl border border-red-500/30 bg-[var(--surface-bg)] p-6 space-y-3">
+          <h1 className="text-lg font-display font-semibold text-[var(--text-primary)]">
             Unable to connect to JARVIS server
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-300">{bootError}</p>
+          <p className="text-sm text-[var(--text-secondary)]">{bootError}</p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="px-4 py-2 rounded-lg text-xs font-medium text-white cursor-pointer"
-            style={{ backgroundColor: 'var(--accent-color)' }}
+            className="px-4 py-2 rounded-xl text-xs font-medium cursor-pointer"
+            style={{ backgroundColor: 'var(--accent-color)', color: 'var(--accent-fg)' }}
           >
             Reload workspace
           </button>
@@ -547,7 +810,9 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-[#F8F9FB] dark:bg-[#0B0D11] text-slate-900 dark:text-slate-100">
+    <div
+      className={`h-screen w-screen overflow-hidden flex bg-[var(--canvas-bg)] text-[var(--text-primary)] ${densityClass}`}
+    >
       <Sidebar
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -563,100 +828,248 @@ export default function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      <main className="flex-1 flex flex-col min-w-0 min-h-0">
-        {/* Narrow viewport mobile bar */}
-        <div className="lg:hidden h-12 px-4 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between bg-white dark:bg-[#11141B] shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300"
-            aria-label="Open navigation"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <span className="font-display font-semibold text-sm text-slate-900 dark:text-white">
-            {settings.assistantName}
-          </span>
-          <div className="w-8" />
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 relative">
+        {/* Minimal Open-Assistant Top Bar */}
+        <header className="h-13 px-4 lg:px-6 border-b border-[var(--border-hairline)] flex items-center justify-between gap-4 bg-[var(--canvas-bg)]/90 backdrop-blur-sm shrink-0 z-20">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+              aria-label="Open navigation"
+            >
+              <Menu className="w-4.5 h-4.5" />
+            </button>
+            <h1 className="font-display font-medium text-sm tracking-tight text-[var(--text-primary)] truncate">
+              {SECTION_TITLES[activeSection]}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <ModelsBar
+              settings={settings}
+              providers={providers}
+              health={health}
+              onUpdateSettings={handleUpdateSettings}
+              onRefreshConnections={refreshConnections}
+              onNavigate={setActiveSection}
+            />
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setThemeMenuOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Switch theme"
+              >
+                <Palette className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{activeThemeLabel}</span>
+              </button>
+
+              {themeMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setThemeMenuOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-bg)] shadow-xl p-1.5 z-40">
+                    {THEME_PRESETS.map((preset) => {
+                      const active = settings.theme === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            void handleUpdateSettings({ theme: preset.id as ThemeMode });
+                            setThemeMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)] font-medium'
+                              : 'text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] shrink-0"
+                            style={{ background: preset.previewBg }}
+                          />
+                          <span className="truncate">{preset.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-bg)] hover:bg-[var(--surface-elevated)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Open Command Palette (Ctrl/Cmd + K)"
+            >
+              <Command className="w-3 h-3" />
+              <span className="hidden sm:inline">Command</span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">⌘K</span>
+            </button>
+          </div>
+        </header>
+
+        {gmpQuotaMessage && (
+          <div className="px-4 lg:px-6 py-2.5 bg-amber-500/15 border-b border-amber-500/35 flex items-center justify-between gap-3 text-xs text-amber-200 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="truncate">{gmpQuotaMessage}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setGmpQuotaMessage(null)}
+              className="p-1 rounded hover:bg-amber-500/20 cursor-pointer shrink-0"
+              aria-label="Dismiss Maps warning"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 flex flex-col">
+          {activeSection === 'home' && (
+            <HomeView
+              settings={settings}
+              health={health}
+              providers={providers}
+              conversations={conversations}
+              tasks={tasks}
+              memories={memories}
+              skills={skills}
+              automations={automations}
+              onStartPrompt={handleStartPromptFromHome}
+              onStartTask={(goal) => void handleCreateTask(goal, true)}
+              onOpenConversation={handleSelectConversation}
+              onOpenTask={(id) => void handleSelectTask(id)}
+              onNavigate={setActiveSection}
+              onUpdateWidgets={handleUpdateWidgets}
+            />
+          )}
+
+          {activeSection === 'assistant' && (
+            <AssistantView
+              settings={settings}
+              providers={providers}
+              memories={memories}
+              conversations={conversations}
+              activeConversation={activeConversation}
+              isStreaming={isStreaming}
+              streamError={streamError}
+              onSelectConversation={handleSelectConversation}
+              onNewConversation={handleNewConversation}
+              onRenameConversation={handleRenameConversation}
+              onDeleteConversation={handleDeleteConversation}
+              onSendMessage={handleSendInAssistant}
+              onCreateTaskFromPrompt={(goal, convId) =>
+                void handleCreateTask(goal, true, convId)
+              }
+              onSaveMemory={handleCreateMemory}
+              onToggleMemoryEnabled={(enabled) =>
+                void handleUpdateSettings({ memoryEnabled: enabled })
+              }
+              onUpdateSettings={handleUpdateSettings}
+              onStopGeneration={handleStopGeneration}
+              onRegenerate={handleRegenerate}
+              onDismissError={() => setStreamError(null)}
+            />
+          )}
+
+          {activeSection === 'live' && <LiveStudioView />}
+          {activeSection === 'studio' && <CreativeStudioView />}
+          {activeSection === 'research' && <ResearchDecideView />}
+          {activeSection === 'maps' && <MapsView />}
+          {activeSection === 'worlds' && <WorldsStudioView />}
+
+          {activeSection === 'tasks' && (
+            <TasksView
+              settings={settings}
+              tasks={tasks}
+              activeTask={activeTask}
+              tools={tools}
+              taskBusy={taskBusy}
+              taskError={taskError}
+              onSelectTask={(id) => void handleSelectTask(id)}
+              onCreateTask={(goal, startNow) => handleCreateTask(goal, startNow)}
+              onStartTask={handleStartTask}
+              onPlanTask={handlePlanTask}
+              onApproveStep={handleApproveStep}
+              onPauseTask={handlePauseTask}
+              onCancelTask={handleCancelTask}
+              onDeleteTask={handleDeleteTask}
+              onDismissError={() => setTaskError(null)}
+            />
+          )}
+
+          {activeSection === 'automations' && (
+            <AutomationsView
+              automations={automations}
+              onCreateAutomation={handleCreateAutomation}
+              onToggleAutomation={handleToggleAutomation}
+              onRunAutomation={handleRunAutomation}
+              onDeleteAutomation={handleDeleteAutomation}
+              onOpenTask={(id) => void handleSelectTask(id)}
+            />
+          )}
+
+          {activeSection === 'library' && (
+            <LibraryMemoryView
+              memories={memories}
+              skills={skills}
+              tasks={tasks}
+              onCreateMemory={handleCreateMemory}
+              onUpdateMemory={handleUpdateMemory}
+              onDeleteMemory={handleDeleteMemory}
+              onCreateSkill={handleCreateSkill}
+              onToggleSkill={handleToggleSkill}
+              onDeleteSkill={handleDeleteSkill}
+              onOpenTask={(id) => void handleSelectTask(id)}
+            />
+          )}
+
+          {activeSection === 'connections' && (
+            <ConnectionsView
+              settings={settings}
+              providers={providers}
+              usage={usage}
+              pairings={pairings}
+              onRefreshConnections={refreshConnections}
+              onUpdateSettings={handleUpdateSettings}
+              onCreatePairing={handleCreatePairing}
+              onDeletePairing={handleDeletePairing}
+            />
+          )}
+
+          {activeSection === 'settings' && (
+            <SettingsView
+              settings={settings}
+              health={health}
+              providers={providers}
+              onUpdateSettings={handleUpdateSettings}
+              onClearAllConversations={handleClearAllConversations}
+              onNavigate={setActiveSection}
+            />
+          )}
         </div>
-
-        {activeSection === 'home' && (
-          <HomeView
-            settings={settings}
-            health={health}
-            conversations={conversations}
-            tasks={tasks}
-            onStartPrompt={handleStartPromptFromHome}
-            onStartTask={(goal) => void handleCreateTask(goal, true)}
-            onOpenConversation={handleSelectConversation}
-            onOpenTask={(id) => void handleSelectTask(id)}
-            onNavigate={setActiveSection}
-            onUpdateWidgets={handleUpdateWidgets}
-          />
-        )}
-
-        {activeSection === 'assistant' && (
-          <AssistantView
-            settings={settings}
-            conversations={conversations}
-            activeConversation={activeConversation}
-            isStreaming={isStreaming}
-            streamError={streamError}
-            onSelectConversation={handleSelectConversation}
-            onNewConversation={handleNewConversation}
-            onRenameConversation={handleRenameConversation}
-            onDeleteConversation={handleDeleteConversation}
-            onSendMessage={handleSendInAssistant}
-            onCreateTaskFromPrompt={(goal, convId) =>
-              void handleCreateTask(goal, true, convId)
-            }
-            onStopGeneration={handleStopGeneration}
-            onRegenerate={handleRegenerate}
-            onDismissError={() => setStreamError(null)}
-          />
-        )}
-
-        {activeSection === 'tasks' && (
-          <TasksView
-            settings={settings}
-            tasks={tasks}
-            activeTask={activeTask}
-            tools={tools}
-            taskBusy={taskBusy}
-            taskError={taskError}
-            onSelectTask={(id) => void handleSelectTask(id)}
-            onCreateTask={(goal, startNow) => handleCreateTask(goal, startNow)}
-            onStartTask={handleStartTask}
-            onPlanTask={handlePlanTask}
-            onApproveStep={handleApproveStep}
-            onPauseTask={handlePauseTask}
-            onCancelTask={handleCancelTask}
-            onDeleteTask={handleDeleteTask}
-            onDismissError={() => setTaskError(null)}
-          />
-        )}
-
-        {(activeSection === 'automations' || activeSection === 'files') && (
-          <PlannedSectionView
-            section={activeSection}
-            settings={settings}
-            onStartPrompt={handleStartPromptFromHome}
-          />
-        )}
-
-        {activeSection === 'connections' && (
-          <ConnectionsView settings={settings} providers={providers} />
-        )}
-
-        {activeSection === 'settings' && (
-          <SettingsView
-            settings={settings}
-            health={health}
-            onUpdateSettings={handleUpdateSettings}
-            onClearAllConversations={handleClearAllConversations}
-          />
-        )}
       </main>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={setActiveSection}
+        onNewConversation={handleNewConversation}
+        onSelectConversation={(id) => void handleSelectConversation(id)}
+        onSelectTask={(id) => void handleSelectTask(id)}
+        onSelectTheme={(theme) => void handleUpdateSettings({ theme })}
+        conversations={conversations}
+        tasks={tasks}
+      />
     </div>
   );
 }

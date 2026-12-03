@@ -26,9 +26,10 @@ export interface ToolDefinition {
   name: string;
   label: string;
   description: string;
-  category: 'workspace' | 'reasoning' | 'utility' | 'web';
+  category: 'workspace' | 'reasoning' | 'utility' | 'web' | 'skill';
   permissionLevel: PermissionLevel;
   inputHint: string;
+  isCustomSkill?: boolean;
   execute: (
     input: Record<string, unknown>,
     context: ToolContext,
@@ -40,6 +41,14 @@ export class ToolRegistry {
 
   register(tool: ToolDefinition): void {
     this.tools.set(tool.name, tool);
+  }
+
+  unregisterCustomSkills(): void {
+    for (const [name, tool] of this.tools.entries()) {
+      if (tool.isCustomSkill) {
+        this.tools.delete(name);
+      }
+    }
   }
 
   get(name: string): ToolDefinition | undefined {

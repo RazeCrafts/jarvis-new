@@ -40,7 +40,7 @@ export class IntentProcessor {
 
     if (!this.provider.isConfigured()) {
       throw new Error(
-        'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to analyze intent.',
+        'No AI model provider is configured on the server. Add GEMINI_API_KEY (or another provider secret) in Settings > Secrets to analyze intent.',
       );
     }
 
@@ -61,6 +61,8 @@ export class IntentProcessor {
       systemInstruction: `You are the intent classifier for ${settings.assistantName || 'JARVIS'}.`,
       responseSchema: INTENT_SCHEMA,
       reasoningDepth: 'low',
+      providerId: settings.preferredProvider,
+      taskType: 'planning_verification',
     });
 
     const intent = data.intent === 'task' ? 'task' : 'conversation';

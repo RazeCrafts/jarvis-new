@@ -16,7 +16,7 @@ export function AssistantAvatar({
 
   return (
     <div
-      className={`${dim} shrink-0 rounded-lg flex items-center justify-center border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/[0.04]`}
+      className={`${dim} shrink-0 rounded-lg flex items-center justify-center border border-[var(--border-hairline)] bg-[var(--surface-elevated)]`}
       style={{ color: 'var(--accent-color)' }}
       aria-hidden="true"
     >

@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import { Type } from '@google/genai';
-import type { TaskStep, UserSettings } from '../../shared/types.ts';
-import type { ModelProvider } from '../providers/ModelProvider.ts';
+import type { SpecialistRole, TaskStep, UserSettings } from '../../shared/types.ts';
+import { formatMemoriesContext, type ModelProvider } from '../providers/ModelProvider.ts';
+import type { StorageAdapter } from '../storage/StorageAdapter.ts';
 import type { ToolRegistry } from '../tools/ToolRegistry.ts';
 
 interface RawPlannedStep {
   title: string;
   description: string;
+  specialist?: string;
   toolName: string;
   toolInputJson?: string;
   requiresApproval?: boolean;
@@ -17,6 +19,15 @@ interface RawPlanPayload {
   intentSummary: string;
   steps: RawPlannedStep[];
 }
+
+const VALID_SPECIALISTS: SpecialistRole[] = [
+  'Researcher',
+  'Analyst',
+  'Coder',
+  'Writer',
+  'Verifier',
+  'Operator',
+];
 
 const PLAN_SCHEMA = {
   type: Type.OBJECT,
@@ -42,6 +53,10 @@ const PLAN_SCHEMA = {
             type: Type.STRING,
             description: 'Clear explanation of what this step does.',
           },
+          specialist: {
+            type: Type.STRING,
+            description: 'Specialist role: Researcher, Analyst, Coder, Writer, Verifier, or Operator.',
+          },
           toolName: {
             type: Type.STRING,
             description: 'Exact name of a registered tool from the available tool list.',
@@ -55,7 +70,7 @@ const PLAN_SCHEMA = {
             description: 'True if the user should approve before this step runs.',
           },
         },
-        required: ['title', 'description', 'toolName', 'toolInputJson'],
+        required: ['title', 'description', 'specialist', 'toolName', 'toolInputJson'],
       },
     },
   },
@@ -67,12 +82,14 @@ export interface GeneratedPlan {
   intentSummary: string;
   steps: TaskStep[];
   model: string;
+  providerId: string;
 }
 
 export class Planner {
   constructor(
     private readonly provider: ModelProvider,
     private readonly registry: ToolRegistry,
+    private readonly storage?: StorageAdapter,
   ) {}
 
   async createPlan(
@@ -86,31 +103,41 @@ export class Planner {
     }
     if (!this.provider.isConfigured()) {
       throw new Error(
-        'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to generate task plans.',
+        'No AI model provider is configured on the server. Add GEMINI_API_KEY in Settings > Secrets to generate task plans.',
       );
     }
 
     const toolCatalog = this.registry.describeForPlanner();
+    const memories =
+      settings.memoryEnabled && this.storage
+        ? await this.storage.listMemories().catch(() => [])
+        : [];
+    const memoryContext = formatMemoriesContext(memories);
 
     const prompt = [
-      `Create a practical, minimal 2-to-5 step execution plan for the user's goal.`,
+      `Create a practical, minimal 2-to-5 step execution plan for the user's goal, delegating each step to the right specialist agent role (Researcher, Analyst, Coder, Writer, Verifier, or Operator).`,
       `User Goal:\n"""${cleanGoal}"""`,
+      memoryContext ? `Relevant Long-Term Memory:\n${memoryContext}` : '',
       `Registered Tools (ONLY use tool names from this exact list):\n${toolCatalog}`,
       [
         'Planning rules:',
-        '1. Use ONLY tools from the Registered Tools list above. Never invent local OS, Windows, Gmail, Drive, or shell tools.',
-        '2. If the user asks about something unavailable (e.g. local Windows files or Gmail), plan an honest step using `llm_analyze_synthesize` to explain the Phase 2 boundary and produce the best alternative template/plan they can use today.',
-        '3. If the goal asks for a report, checklist, structured document, CSV, or JSON deliverable, include a `workspace_create_artifact` step.',
-        '4. Only include `workspace_save_conversation` if saving the result to a conversation thread is clearly beneficial or requested; it always requires explicit confirmation.',
+        '1. Use ONLY tools from the Registered Tools list above. Never invent local Windows OS, Gmail, Drive, or shell tools.',
+        '2. Assign the most appropriate specialist role to each step.',
+        '3. If a custom `skill_*` matches the user goal, prefer invoking it.',
+        '4. If the goal asks for a report, checklist, structured document, CSV, or JSON deliverable, include a `workspace_create_artifact` step.',
         '5. `toolInputJson` MUST be a valid JSON object string (e.g. `{"instruction":"..."}`).',
       ].join('\n'),
-    ].join('\n\n');
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
-    const { data, model } = await this.provider.generateJson<RawPlanPayload>({
+    const { data, model, providerId } = await this.provider.generateJson<RawPlanPayload>({
       prompt,
-      systemInstruction: `You are the Task Planner for ${settings.assistantName || 'JARVIS'}. Produce concise, verifiable, truthful plans.`,
+      systemInstruction: `You are the Central Orchestrator & Task Planner for ${settings.assistantName || 'JARVIS'}. Produce concise, verifiable, truthful plans.`,
       responseSchema: PLAN_SCHEMA,
       reasoningDepth: settings.reasoningDepth,
+      providerId: settings.preferredProvider,
+      taskType: 'planning_verification',
       signal,
     });
 
@@ -145,6 +172,18 @@ export class Planner {
         parsedInput.instruction = raw.description || raw.title;
       }
 
+      const specialist: SpecialistRole = VALID_SPECIALISTS.includes(
+        raw.specialist as SpecialistRole,
+      )
+        ? (raw.specialist as SpecialistRole)
+        : requestedTool === 'web_fetch_url'
+          ? 'Researcher'
+          : requestedTool === 'code_math_evaluate'
+            ? 'Coder'
+            : requestedTool === 'workspace_create_artifact'
+              ? 'Writer'
+              : 'Analyst';
+
       const requiresApproval =
         toolDef.permissionLevel === 'explicit_confirmation' ||
         (toolDef.permissionLevel === 'approved_execution' &&
@@ -155,6 +194,7 @@ export class Planner {
         index: idx,
         title: (raw.title || `Step ${idx + 1}`).trim().slice(0, 90),
         description: (raw.description || '').trim().slice(0, 500),
+        specialist,
         toolName: requestedTool,
         toolInput: parsedInput,
         permissionLevel: toolDef.permissionLevel,
@@ -168,6 +208,7 @@ export class Planner {
       intentSummary: (data.intentSummary || cleanGoal).trim().slice(0, 280),
       steps,
       model,
+      providerId,
     };
   }
 }

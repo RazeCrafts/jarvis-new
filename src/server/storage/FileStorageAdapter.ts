@@ -2,13 +2,21 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_HOME_WIDGETS,
+  DEFAULT_ROUTING_RULES,
   DEFAULT_USER_SETTINGS,
+  type AutomationWorkflow,
   type Conversation,
   type ConversationSummary,
+  type CustomProviderConfig,
+  type CustomSkill,
+  type DesktopPairingRecord,
+  type MemoryItem,
   type TaskRecord,
   type TaskSummary,
+  type UsageRecord,
   type UserSettings,
 } from '../../shared/types.ts';
+import { normalizeThemeMode } from '../validation.ts';
 import type { ExportBundle, StorageAdapter, StorageMetadata } from './StorageAdapter.ts';
 
 interface PersistedDatabase {
@@ -16,6 +24,12 @@ interface PersistedDatabase {
   settings: UserSettings;
   conversations: Record<string, Conversation>;
   tasks: Record<string, TaskRecord>;
+  memories: Record<string, MemoryItem>;
+  skills: Record<string, CustomSkill>;
+  automations: Record<string, AutomationWorkflow>;
+  usage: UsageRecord[];
+  pairings: Record<string, DesktopPairingRecord>;
+  customProviders: Record<string, CustomProviderConfig>;
 }
 
 const DB_FILENAME = 'jarvis-db.json';
@@ -97,21 +111,34 @@ export class FileStorageAdapter implements StorageAdapter {
       const raw = await fs.readFile(this.dbPath, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<PersistedDatabase>;
       this.cache = {
-        version: 2,
+        version: 4,
         settings: this.normalizeSettings(parsed.settings),
         conversations: parsed.conversations ?? {},
         tasks: parsed.tasks ?? {},
+        memories: parsed.memories ?? {},
+        skills: parsed.skills ?? {},
+        automations: parsed.automations ?? {},
+        usage: Array.isArray(parsed.usage) ? parsed.usage.slice(-200) : [],
+        pairings: parsed.pairings ?? {},
+        customProviders: parsed.customProviders ?? {},
       };
     } catch {
       this.cache = {
-        version: 2,
+        version: 4,
         settings: {
           ...DEFAULT_USER_SETTINGS,
+          routingRules: DEFAULT_ROUTING_RULES.map((r) => ({ ...r })),
           homeWidgets: DEFAULT_HOME_WIDGETS.map((w) => ({ ...w })),
           updatedAt: new Date().toISOString(),
         },
         conversations: {},
         tasks: {},
+        memories: {},
+        skills: {},
+        automations: {},
+        usage: [],
+        pairings: {},
+        customProviders: {},
       };
       await this.flush();
     }
@@ -143,10 +170,52 @@ export class FileStorageAdapter implements StorageAdapter {
       }
     }
 
+    const mergedRules =
+      Array.isArray(input?.routingRules) && input.routingRules.length > 0
+        ? DEFAULT_ROUTING_RULES.map((def) => {
+            const match = input.routingRules!.find((r) => r.taskType === def.taskType);
+            return {
+              ...def,
+              providerId:
+                match && typeof match.providerId === 'string' && match.providerId.trim()
+                  ? match.providerId.trim()
+                  : def.providerId,
+              model:
+                match && typeof match.model === 'string' && match.model.trim()
+                  ? match.model.trim()
+                  : def.model,
+            };
+          })
+        : DEFAULT_ROUTING_RULES.map((r) => ({ ...r }));
+
     return {
       ...DEFAULT_USER_SETTINGS,
       ...input,
+      theme: normalizeThemeMode(input?.theme ?? DEFAULT_USER_SETTINGS.theme),
+      fontStyle:
+        input?.fontStyle === 'editorial' || input?.fontStyle === 'technical'
+          ? input.fontStyle
+          : 'modern',
       approvalMode: input?.approvalMode === 'strict' ? 'strict' : 'balanced',
+      preferredProvider:
+        typeof input?.preferredProvider === 'string' && input.preferredProvider.trim()
+          ? input.preferredProvider
+          : 'auto',
+      preferredModel:
+        typeof input?.preferredModel === 'string' && input.preferredModel.trim()
+          ? input.preferredModel
+          : 'auto',
+      routingMode:
+        input?.routingMode === 'ask_confirm' || input?.routingMode === 'manual'
+          ? input.routingMode
+          : 'auto_route',
+      autoFailover:
+        typeof input?.autoFailover === 'boolean' ? input.autoFailover : true,
+      routingRules: mergedRules,
+      memoryEnabled:
+        typeof input?.memoryEnabled === 'boolean' ? input.memoryEnabled : true,
+      voiceEnabled:
+        typeof input?.voiceEnabled === 'boolean' ? input.voiceEnabled : true,
       homeWidgets: mergedWidgets,
       updatedAt: input?.updatedAt ?? new Date().toISOString(),
     };
@@ -179,6 +248,7 @@ export class FileStorageAdapter implements StorageAdapter {
     const db = await this.ensureLoaded();
     return {
       ...db.settings,
+      routingRules: db.settings.routingRules.map((r) => ({ ...r })),
       homeWidgets: db.settings.homeWidgets.map((w) => ({ ...w })),
     };
   }
@@ -287,6 +357,160 @@ export class FileStorageAdapter implements StorageAdapter {
     await this.flush();
   }
 
+  async listMemories(): Promise<MemoryItem[]> {
+    const db = await this.ensureLoaded();
+    return Object.values(db.memories)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((m) => ({ ...m }));
+  }
+
+  async saveMemory(memory: MemoryItem): Promise<MemoryItem> {
+    const db = await this.ensureLoaded();
+    db.memories[memory.id] = { ...memory };
+    await this.flush();
+    return { ...db.memories[memory.id] };
+  }
+
+  async deleteMemory(id: string): Promise<boolean> {
+    const db = await this.ensureLoaded();
+    if (!db.memories[id]) return false;
+    delete db.memories[id];
+    await this.flush();
+    return true;
+  }
+
+  async listSkills(): Promise<CustomSkill[]> {
+    const db = await this.ensureLoaded();
+    return Object.values(db.skills)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((s) => ({ ...s }));
+  }
+
+  async saveSkill(skill: CustomSkill): Promise<CustomSkill> {
+    const db = await this.ensureLoaded();
+    db.skills[skill.id] = { ...skill };
+    await this.flush();
+    return { ...db.skills[skill.id] };
+  }
+
+  async deleteSkill(id: string): Promise<boolean> {
+    const db = await this.ensureLoaded();
+    if (!db.skills[id]) return false;
+    delete db.skills[id];
+    await this.flush();
+    return true;
+  }
+
+  async listAutomations(): Promise<AutomationWorkflow[]> {
+    const db = await this.ensureLoaded();
+    return Object.values(db.automations)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((a) => ({ ...a }));
+  }
+
+  async getAutomation(id: string): Promise<AutomationWorkflow | null> {
+    const db = await this.ensureLoaded();
+    const item = db.automations[id];
+    return item ? { ...item } : null;
+  }
+
+  async saveAutomation(automation: AutomationWorkflow): Promise<AutomationWorkflow> {
+    const db = await this.ensureLoaded();
+    db.automations[automation.id] = { ...automation };
+    await this.flush();
+    return { ...db.automations[automation.id] };
+  }
+
+  async deleteAutomation(id: string): Promise<boolean> {
+    const db = await this.ensureLoaded();
+    if (!db.automations[id]) return false;
+    delete db.automations[id];
+    await this.flush();
+    return true;
+  }
+
+  async listUsage(limit = 50): Promise<UsageRecord[]> {
+    const db = await this.ensureLoaded();
+    return db.usage
+      .slice(-Math.max(1, Math.min(200, limit)))
+      .reverse()
+      .map((u) => ({ ...u }));
+  }
+
+  async recordUsage(entry: UsageRecord): Promise<void> {
+    const db = await this.ensureLoaded();
+    db.usage.push({ ...entry });
+    if (db.usage.length > 200) {
+      db.usage = db.usage.slice(-200);
+    }
+    await this.flush();
+  }
+
+  async listPairings(): Promise<DesktopPairingRecord[]> {
+    const db = await this.ensureLoaded();
+    return Object.values(db.pairings)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((p) => ({
+        ...p,
+        allowedCapabilities: [...p.allowedCapabilities],
+      }));
+  }
+
+  async savePairing(pairing: DesktopPairingRecord): Promise<DesktopPairingRecord> {
+    const db = await this.ensureLoaded();
+    db.pairings[pairing.id] = {
+      ...pairing,
+      allowedCapabilities: [...pairing.allowedCapabilities],
+    };
+    await this.flush();
+    return {
+      ...db.pairings[pairing.id],
+      allowedCapabilities: [...db.pairings[pairing.id].allowedCapabilities],
+    };
+  }
+
+  async deletePairing(id: string): Promise<boolean> {
+    const db = await this.ensureLoaded();
+    if (!db.pairings[id]) return false;
+    delete db.pairings[id];
+    await this.flush();
+    return true;
+  }
+
+  async listCustomProviders(): Promise<CustomProviderConfig[]> {
+    const db = await this.ensureLoaded();
+    return Object.values(db.customProviders)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((p) => ({
+        ...p,
+        models: [...p.models],
+        capabilities: [...p.capabilities],
+      }));
+  }
+
+  async saveCustomProvider(provider: CustomProviderConfig): Promise<CustomProviderConfig> {
+    const db = await this.ensureLoaded();
+    db.customProviders[provider.id] = {
+      ...provider,
+      models: [...provider.models],
+      capabilities: [...provider.capabilities],
+    };
+    await this.flush();
+    return {
+      ...db.customProviders[provider.id],
+      models: [...db.customProviders[provider.id].models],
+      capabilities: [...db.customProviders[provider.id].capabilities],
+    };
+  }
+
+  async deleteCustomProvider(id: string): Promise<boolean> {
+    const db = await this.ensureLoaded();
+    if (!db.customProviders[id]) return false;
+    delete db.customProviders[id];
+    await this.flush();
+    return true;
+  }
+
   async exportAll(): Promise<ExportBundle> {
     const db = await this.ensureLoaded();
     return {
@@ -299,6 +523,10 @@ export class FileStorageAdapter implements StorageAdapter {
       tasks: Object.values(db.tasks)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .map(cloneTask),
+      memories: await this.listMemories(),
+      skills: await this.listSkills(),
+      automations: await this.listAutomations(),
+      customProviders: await this.listCustomProviders(),
     };
   }
 

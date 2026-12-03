@@ -28,14 +28,14 @@ function renderInline(text: string): ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="px-1.5 py-0.5 rounded text-[0.875em] font-mono bg-slate-100 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100"
+          className="px-1.5 py-0.5 rounded text-[0.86em] font-mono bg-[var(--surface-elevated)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
         >
           {token.slice(1, -1)}
         </code>,
       );
     } else if (token.startsWith('**') && token.endsWith('**')) {
       nodes.push(
-        <strong key={key} className="font-semibold text-slate-900 dark:text-white">
+        <strong key={key} className="font-semibold text-[var(--text-primary)]">
           {token.slice(2, -2)}
         </strong>,
       );
@@ -91,19 +91,19 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   };
 
   return (
-    <div className="my-3 rounded-lg overflow-hidden border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0D1016]">
-      <div className="flex items-center justify-between px-3.5 py-2 border-b border-slate-200 dark:border-white/10 text-xs text-slate-500 dark:text-slate-400">
+    <div className="my-3.5 rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--surface-elevated)]">
+      <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
         <span className="font-mono">{language || 'text'}</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 px-2 py-1 rounded hover:bg-slate-200/60 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
-      <pre className="p-3.5 overflow-x-auto text-[13px] leading-relaxed font-mono text-slate-800 dark:text-slate-200">
+      <pre className="p-3.5 overflow-x-auto text-[13px] leading-relaxed font-mono text-[var(--text-primary)]">
         <code>{code}</code>
       </pre>
     </div>
@@ -143,7 +143,7 @@ export function SafeMarkdown({ content }: { content: string }) {
       blocks.push(
         <h3
           key={`b_${blockKey++}`}
-          className="text-base font-semibold text-slate-900 dark:text-white mt-4 mb-1.5"
+          className="text-base font-semibold text-[var(--text-primary)] mt-4 mb-1.5"
         >
           {renderInline(line.slice(4))}
         </h3>,
@@ -156,7 +156,7 @@ export function SafeMarkdown({ content }: { content: string }) {
       blocks.push(
         <h2
           key={`b_${blockKey++}`}
-          className="text-lg font-semibold text-slate-900 dark:text-white mt-5 mb-2"
+          className="text-lg font-semibold text-[var(--text-primary)] mt-5 mb-2"
         >
           {renderInline(line.slice(3))}
         </h2>,
@@ -169,7 +169,7 @@ export function SafeMarkdown({ content }: { content: string }) {
       blocks.push(
         <h1
           key={`b_${blockKey++}`}
-          className="text-xl font-semibold text-slate-900 dark:text-white mt-5 mb-2"
+          className="text-xl font-semibold text-[var(--text-primary)] mt-5 mb-2"
         >
           {renderInline(line.slice(2))}
         </h1>,
@@ -223,7 +223,7 @@ export function SafeMarkdown({ content }: { content: string }) {
       blocks.push(
         <blockquote
           key={`b_${blockKey++}`}
-          className="my-3 px-4 py-2.5 rounded-lg bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 text-sm leading-relaxed"
+          className="my-3 px-4 py-2.5 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-hairline)] text-[var(--text-secondary)] text-sm leading-relaxed"
         >
           {renderInline(quoteLines.join(' '))}
         </blockquote>,
@@ -246,11 +246,11 @@ export function SafeMarkdown({ content }: { content: string }) {
     }
 
     blocks.push(
-      <p key={`b_${blockKey++}`} className="my-2 leading-[1.65]">
+      <p key={`b_${blockKey++}`} className="my-2 leading-[1.7]">
         {renderInline(paraLines.join(' '))}
       </p>,
     );
   }
 
-  return <div className="text-[15px] text-slate-700 dark:text-slate-200 max-w-[74ch] break-words">{blocks}</div>;
+  return <div className="text-[15px] text-[var(--text-primary)]/90 max-w-[72ch] break-words">{blocks}</div>;
 }
