@@ -1,0 +1,224 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  DEFAULT_HOME_WIDGETS,
+  DEFAULT_USER_SETTINGS,
+  type Conversation,
+  type ConversationSummary,
+  type UserSettings,
+} from '../../shared/types.ts';
+import type { ExportBundle, StorageAdapter, StorageMetadata } from './StorageAdapter.ts';
+
+interface PersistedDatabase {
+  version: number;
+  settings: UserSettings;
+  conversations: Record<string, Conversation>;
+}
+
+const DB_FILENAME = 'jarvis-db.json';
+
+function summarizeConversation(conv: Conversation): ConversationSummary {
+  const lastMsg = conv.messages[conv.messages.length - 1];
+  const rawPreview = lastMsg ? lastMsg.content.replace(/\s+/g, ' ').trim() : '';
+  const lastMessagePreview =
+    rawPreview.length > 110 ? `${rawPreview.slice(0, 107)}...` : rawPreview;
+  return {
+    id: conv.id,
+    title: conv.title,
+    createdAt: conv.createdAt,
+    updatedAt: conv.updatedAt,
+    messageCount: conv.messages.length,
+    lastMessagePreview,
+  };
+}
+
+export class FileStorageAdapter implements StorageAdapter {
+  private readonly dataDir: string;
+  private readonly dbPath: string;
+  private writeQueue: Promise<void> = Promise.resolve();
+  private cache: PersistedDatabase | null = null;
+
+  constructor(baseDir: string = process.cwd()) {
+    this.dataDir = path.resolve(baseDir, 'data');
+    const resolvedDb = path.resolve(this.dataDir, DB_FILENAME);
+    if (!resolvedDb.startsWith(this.dataDir + path.sep)) {
+      throw new Error('Invalid storage path configuration.');
+    }
+    this.dbPath = resolvedDb;
+  }
+
+  async init(): Promise<void> {
+    await fs.mkdir(this.dataDir, { recursive: true });
+    try {
+      const raw = await fs.readFile(this.dbPath, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<PersistedDatabase>;
+      this.cache = {
+        version: 1,
+        settings: this.normalizeSettings(parsed.settings),
+        conversations: parsed.conversations ?? {},
+      };
+    } catch {
+      this.cache = {
+        version: 1,
+        settings: {
+          ...DEFAULT_USER_SETTINGS,
+          homeWidgets: DEFAULT_HOME_WIDGETS.map((w) => ({ ...w })),
+          updatedAt: new Date().toISOString(),
+        },
+        conversations: {},
+      };
+      await this.flush();
+    }
+  }
+
+  private normalizeSettings(input?: Partial<UserSettings>): UserSettings {
+    const mergedWidgets =
+      Array.isArray(input?.homeWidgets) && input.homeWidgets.length > 0
+        ? input.homeWidgets
+            .filter((w) =>
+              DEFAULT_HOME_WIDGETS.some((def) => def.id === w.id),
+            )
+            .map((w) => {
+              const def = DEFAULT_HOME_WIDGETS.find((d) => d.id === w.id)!;
+              return {
+                id: def.id,
+                label: def.label,
+                description: def.description,
+                enabled: typeof w.enabled === 'boolean' ? w.enabled : def.enabled,
+              };
+            })
+        : DEFAULT_HOME_WIDGETS.map((w) => ({ ...w }));
+
+    for (const def of DEFAULT_HOME_WIDGETS) {
+      if (!mergedWidgets.some((w) => w.id === def.id)) {
+        mergedWidgets.push({ ...def });
+      }
+    }
+
+    return {
+      ...DEFAULT_USER_SETTINGS,
+      ...input,
+      homeWidgets: mergedWidgets,
+      updatedAt: input?.updatedAt ?? new Date().toISOString(),
+    };
+  }
+
+  private async ensureLoaded(): Promise<PersistedDatabase> {
+    if (!this.cache) {
+      await this.init();
+    }
+    return this.cache!;
+  }
+
+  private async flush(): Promise<void> {
+    const snapshot = JSON.stringify(this.cache, null, 2);
+    const tmpPath = path.resolve(this.dataDir, `${DB_FILENAME}.tmp`);
+    if (!tmpPath.startsWith(this.dataDir + path.sep)) {
+      throw new Error('Invalid temporary storage path.');
+    }
+
+    this.writeQueue = this.writeQueue.then(async () => {
+      await fs.mkdir(this.dataDir, { recursive: true });
+      await fs.writeFile(tmpPath, snapshot, 'utf-8');
+      await fs.rename(tmpPath, this.dbPath);
+    });
+
+    return this.writeQueue;
+  }
+
+  async getSettings(): Promise<UserSettings> {
+    const db = await this.ensureLoaded();
+    return {
+      ...db.settings,
+      homeWidgets: db.settings.homeWidgets.map((w) => ({ ...w })),
+    };
+  }
+
+  async saveSettings(settings: UserSettings): Promise<UserSettings> {
+    const db = await this.ensureLoaded();
+    db.settings = {
+      ...this.normalizeSettings(settings),
+      updatedAt: new Date().toISOString(),
+    };
+    await this.flush();
+    return this.getSettings();
+  }
+
+  async listConversations(): Promise<ConversationSummary[]> {
+    const db = await this.ensureLoaded();
+    return Object.values(db.conversations)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map(summarizeConversation);
+  }
+
+  async getConversation(id: string): Promise<Conversation | null> {
+    const db = await this.ensureLoaded();
+    const conv = db.conversations[id];
+    if (!conv) return null;
+    return {
+      ...conv,
+      messages: conv.messages.map((m) => ({ ...m })),
+    };
+  }
+
+  async createConversation(id: string, title = 'New conversation'): Promise<Conversation> {
+    const db = await this.ensureLoaded();
+    const now = new Date().toISOString();
+    const conversation: Conversation = {
+      id,
+      title,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+    db.conversations[id] = conversation;
+    await this.flush();
+    return { ...conversation, messages: [] };
+  }
+
+  async saveConversation(conversation: Conversation): Promise<Conversation> {
+    const db = await this.ensureLoaded();
+    db.conversations[conversation.id] = {
+      ...conversation,
+      messages: conversation.messages.map((m) => ({ ...m })),
+    };
+    await this.flush();
+    return {
+      ...db.conversations[conversation.id],
+      messages: db.conversations[conversation.id].messages.map((m) => ({ ...m })),
+    };
+  }
+
+  async deleteConversation(id: string): Promise<boolean> {
+    const db = await this.ensureLoaded();
+    if (!db.conversations[id]) return false;
+    delete db.conversations[id];
+    await this.flush();
+    return true;
+  }
+
+  async clearAllConversations(): Promise<void> {
+    const db = await this.ensureLoaded();
+    db.conversations = {};
+    await this.flush();
+  }
+
+  async exportAll(): Promise<ExportBundle> {
+    const db = await this.ensureLoaded();
+    return {
+      exportedAt: new Date().toISOString(),
+      adapter: 'FileStorageAdapter',
+      settings: await this.getSettings(),
+      conversations: Object.values(db.conversations).sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      ),
+    };
+  }
+
+  getMetadata(): StorageMetadata {
+    return {
+      adapterName: 'FileStorageAdapter (JSON)',
+      location: './data/jarvis-db.json',
+    };
+  }
+}
