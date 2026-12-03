@@ -5,6 +5,8 @@ import {
   DEFAULT_USER_SETTINGS,
   type Conversation,
   type ConversationSummary,
+  type TaskRecord,
+  type TaskSummary,
   type UserSettings,
 } from '../../shared/types.ts';
 import type { ExportBundle, StorageAdapter, StorageMetadata } from './StorageAdapter.ts';
@@ -13,6 +15,7 @@ interface PersistedDatabase {
   version: number;
   settings: UserSettings;
   conversations: Record<string, Conversation>;
+  tasks: Record<string, TaskRecord>;
 }
 
 const DB_FILENAME = 'jarvis-db.json';
@@ -29,6 +32,47 @@ function summarizeConversation(conv: Conversation): ConversationSummary {
     updatedAt: conv.updatedAt,
     messageCount: conv.messages.length,
     lastMessagePreview,
+  };
+}
+
+function summarizeTask(task: TaskRecord): TaskSummary {
+  const completedSteps = task.steps.filter((s) => s.status === 'completed').length;
+  const activeStep =
+    task.steps.find(
+      (s) => s.status === 'running' || s.status === 'waiting_for_approval',
+    ) ?? task.steps[task.currentStepIndex];
+
+  return {
+    id: task.id,
+    title: task.title,
+    goal: task.goal,
+    status: task.status,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    totalSteps: task.steps.length,
+    completedSteps,
+    currentStepTitle: activeStep?.title,
+    needsApproval: task.status === 'waiting_for_approval',
+    artifactCount: task.artifacts.length,
+    errorMessage: task.errorMessage,
+  };
+}
+
+function cloneTask(task: TaskRecord): TaskRecord {
+  return {
+    ...task,
+    steps: task.steps.map((s) => ({
+      ...s,
+      toolInput: { ...s.toolInput },
+    })),
+    artifacts: task.artifacts.map((a) => ({ ...a })),
+    logs: task.logs.map((l) => ({ ...l })),
+    verification: task.verification
+      ? {
+          ...task.verification,
+          checks: task.verification.checks.map((c) => ({ ...c })),
+        }
+      : undefined,
   };
 }
 
@@ -53,19 +97,21 @@ export class FileStorageAdapter implements StorageAdapter {
       const raw = await fs.readFile(this.dbPath, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<PersistedDatabase>;
       this.cache = {
-        version: 1,
+        version: 2,
         settings: this.normalizeSettings(parsed.settings),
         conversations: parsed.conversations ?? {},
+        tasks: parsed.tasks ?? {},
       };
     } catch {
       this.cache = {
-        version: 1,
+        version: 2,
         settings: {
           ...DEFAULT_USER_SETTINGS,
           homeWidgets: DEFAULT_HOME_WIDGETS.map((w) => ({ ...w })),
           updatedAt: new Date().toISOString(),
         },
         conversations: {},
+        tasks: {},
       };
       await this.flush();
     }
@@ -75,9 +121,7 @@ export class FileStorageAdapter implements StorageAdapter {
     const mergedWidgets =
       Array.isArray(input?.homeWidgets) && input.homeWidgets.length > 0
         ? input.homeWidgets
-            .filter((w) =>
-              DEFAULT_HOME_WIDGETS.some((def) => def.id === w.id),
-            )
+            .filter((w) => DEFAULT_HOME_WIDGETS.some((def) => def.id === w.id))
             .map((w) => {
               const def = DEFAULT_HOME_WIDGETS.find((d) => d.id === w.id)!;
               return {
@@ -91,13 +135,18 @@ export class FileStorageAdapter implements StorageAdapter {
 
     for (const def of DEFAULT_HOME_WIDGETS) {
       if (!mergedWidgets.some((w) => w.id === def.id)) {
-        mergedWidgets.push({ ...def });
+        if (def.id === 'active_tasks') {
+          mergedWidgets.unshift({ ...def });
+        } else {
+          mergedWidgets.push({ ...def });
+        }
       }
     }
 
     return {
       ...DEFAULT_USER_SETTINGS,
       ...input,
+      approvalMode: input?.approvalMode === 'strict' ? 'strict' : 'balanced',
       homeWidgets: mergedWidgets,
       updatedAt: input?.updatedAt ?? new Date().toISOString(),
     };
@@ -203,6 +252,41 @@ export class FileStorageAdapter implements StorageAdapter {
     await this.flush();
   }
 
+  async listTasks(): Promise<TaskSummary[]> {
+    const db = await this.ensureLoaded();
+    return Object.values(db.tasks)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map(summarizeTask);
+  }
+
+  async getTask(id: string): Promise<TaskRecord | null> {
+    const db = await this.ensureLoaded();
+    const task = db.tasks[id];
+    if (!task) return null;
+    return cloneTask(task);
+  }
+
+  async saveTask(task: TaskRecord): Promise<TaskRecord> {
+    const db = await this.ensureLoaded();
+    db.tasks[task.id] = cloneTask(task);
+    await this.flush();
+    return cloneTask(db.tasks[task.id]);
+  }
+
+  async deleteTask(id: string): Promise<boolean> {
+    const db = await this.ensureLoaded();
+    if (!db.tasks[id]) return false;
+    delete db.tasks[id];
+    await this.flush();
+    return true;
+  }
+
+  async clearAllTasks(): Promise<void> {
+    const db = await this.ensureLoaded();
+    db.tasks = {};
+    await this.flush();
+  }
+
   async exportAll(): Promise<ExportBundle> {
     const db = await this.ensureLoaded();
     return {
@@ -212,6 +296,9 @@ export class FileStorageAdapter implements StorageAdapter {
       conversations: Object.values(db.conversations).sort((a, b) =>
         b.updatedAt.localeCompare(a.updatedAt),
       ),
+      tasks: Object.values(db.tasks)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map(cloneTask),
     };
   }
 

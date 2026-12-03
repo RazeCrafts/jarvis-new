@@ -3,8 +3,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
-import { FileStorageAdapter } from './src/server/storage/FileStorageAdapter.ts';
+import { IntentProcessor } from './src/server/brain/IntentProcessor.ts';
+import { TaskManager } from './src/server/brain/TaskManager.ts';
 import { GEMINI_PRIMARY_MODEL, GeminiProvider } from './src/server/providers/GeminiProvider.ts';
+import { FileStorageAdapter } from './src/server/storage/FileStorageAdapter.ts';
+import { registerBuiltinTools } from './src/server/tools/builtinTools.ts';
+import { ToolRegistry } from './src/server/tools/ToolRegistry.ts';
 import { isValidId, sanitizeString, validateSettingsPayload } from './src/server/validation.ts';
 import type { ChatMessage, HealthInfo, ProviderStatus } from './src/shared/types.ts';
 
@@ -27,6 +31,12 @@ async function startServer(): Promise<void> {
   await storage.init();
 
   const gemini = new GeminiProvider();
+  const toolRegistry = new ToolRegistry();
+  registerBuiltinTools(toolRegistry);
+
+  const intentProcessor = new IntentProcessor(gemini);
+  const taskManager = new TaskManager(storage, gemini, toolRegistry);
+  await taskManager.recoverInterruptedTasks();
 
   app.use(express.json({ limit: '1mb' }));
 
@@ -35,7 +45,7 @@ async function startServer(): Promise<void> {
     const payload: HealthInfo = {
       ok: true,
       appName: 'JARVIS',
-      phase: 'Phase 0 + Phase 1',
+      phase: 'Phase 0 + Phase 1 + Phase 2',
       storageAdapter: storageMeta.adapterName,
       storageLocation: storageMeta.location,
       geminiConfigured: gemini.isConfigured(),
@@ -60,7 +70,7 @@ async function startServer(): Promise<void> {
         phase: 1,
         status: configured ? 'ready' : 'unconfigured',
         summary: configured
-          ? 'Server-side API key detected. Ready for streaming responses.'
+          ? 'Server-side API key detected. Ready for streaming chat and Phase 2 task orchestration.'
           : 'GEMINI_API_KEY not found on server. Configure it in Settings > Secrets.',
       },
       {
@@ -97,6 +107,198 @@ async function startServer(): Promise<void> {
       },
     ];
     res.json({ providers });
+  });
+
+  app.get('/api/tools', (_req: Request, res: Response) => {
+    res.json({ tools: toolRegistry.listInfo() });
+  });
+
+  app.post('/api/brain/intent', async (req: Request, res: Response) => {
+    const rawMessage = req.body?.message;
+    const message = typeof rawMessage === 'string' ? rawMessage.trim() : '';
+    if (!message || message.length > 8000) {
+      res.status(400).json({ error: 'Message must be between 1 and 8,000 characters.' });
+      return;
+    }
+    try {
+      const settings = await storage.getSettings();
+      const analysis = await intentProcessor.analyze(message, settings);
+      res.json(analysis);
+    } catch (error) {
+      res.status(gemini.isConfigured() ? 502 : 503).json({
+        error: error instanceof Error ? error.message : 'Failed to analyze intent.',
+      });
+    }
+  });
+
+  app.get('/api/tasks', async (_req: Request, res: Response) => {
+    try {
+      const tasks = await taskManager.listTasks();
+      res.json({ tasks });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to load tasks.',
+      });
+    }
+  });
+
+  app.post('/api/tasks', async (req: Request, res: Response) => {
+    const goal = sanitizeString(req.body?.goal, 8000);
+    if (!goal) {
+      res.status(400).json({ error: 'Task goal is required.' });
+      return;
+    }
+    const title = sanitizeString(req.body?.title, 80) || undefined;
+    const rawConvId = req.body?.sourceConversationId;
+    if (rawConvId !== undefined && !isValidId(rawConvId)) {
+      res.status(400).json({ error: 'Invalid sourceConversationId.' });
+      return;
+    }
+
+    const autoPlan = req.body?.autoPlan !== false;
+    const autoStart = req.body?.autoStart === true;
+
+    try {
+      let task = await taskManager.createTask({
+        goal,
+        title,
+        sourceConversationId: rawConvId,
+        autoPlan,
+      });
+      if (autoStart) {
+        task = await taskManager.startOrResume(task.id);
+      }
+      res.status(201).json(task);
+    } catch (error) {
+      res.status(gemini.isConfigured() ? 500 : 503).json({
+        error: error instanceof Error ? error.message : 'Failed to create task.',
+      });
+    }
+  });
+
+  app.get('/api/tasks/:id', async (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!isValidId(id)) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+    const task = await taskManager.getTask(id);
+    if (!task) {
+      res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+    res.json(task);
+  });
+
+  app.post('/api/tasks/:id/plan', async (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!isValidId(id)) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+    try {
+      const task = await taskManager.planTask(id);
+      res.json(task);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to plan task.';
+      res.status(msg === 'Task not found.' ? 404 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/tasks/:id/start', async (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!isValidId(id)) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+    try {
+      const task = await taskManager.startOrResume(id);
+      res.json(task);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to start task.';
+      res.status(msg === 'Task not found.' ? 404 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/tasks/:id/approve', async (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!isValidId(id)) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+    const approve = req.body?.approve !== false;
+    try {
+      const task = await taskManager.approveCurrentStep(id, approve);
+      res.json(task);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to process approval.';
+      res.status(msg === 'Task not found.' ? 404 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/tasks/:id/pause', async (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!isValidId(id)) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+    try {
+      const task = await taskManager.pauseTask(id);
+      res.json(task);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to pause task.';
+      res.status(msg === 'Task not found.' ? 404 : 400).json({ error: msg });
+    }
+  });
+
+  app.post('/api/tasks/:id/cancel', async (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!isValidId(id)) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+    try {
+      const task = await taskManager.cancelTask(id);
+      res.json(task);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to cancel task.';
+      res.status(msg === 'Task not found.' ? 404 : 400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/tasks/:id', async (req: Request, res: Response) => {
+    const id = req.params.id;
+    if (!isValidId(id)) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+    const deleted = await taskManager.deleteTask(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+    res.json({ deleted: true, id });
+  });
+
+  app.get('/api/tasks/:id/artifacts/:artifactId', async (req: Request, res: Response) => {
+    const { id, artifactId } = req.params;
+    if (!isValidId(id) || !isValidId(artifactId)) {
+      res.status(400).json({ error: 'Invalid task or artifact ID.' });
+      return;
+    }
+    const task = await taskManager.getTask(id);
+    if (!task) {
+      res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+    const artifact = task.artifacts.find((a) => a.id === artifactId);
+    if (!artifact) {
+      res.status(404).json({ error: 'Artifact not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', artifact.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${artifact.filename}"`);
+    res.send(artifact.content);
   });
 
   app.get('/api/settings', async (_req: Request, res: Response) => {

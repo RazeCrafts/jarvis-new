@@ -1,6 +1,8 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   ArrowRight,
+  CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Code2,
@@ -8,6 +10,7 @@ import {
   Lightbulb,
   MessageSquare,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
 } from 'lucide-react';
 import type {
@@ -15,6 +18,7 @@ import type {
   HealthInfo,
   HomeWidgetConfig,
   NavSection,
+  TaskSummary,
   UserSettings,
 } from '../shared/types';
 import { AssistantAvatar } from './AssistantAvatar';
@@ -23,8 +27,11 @@ interface HomeViewProps {
   settings: UserSettings;
   health: HealthInfo | null;
   conversations: ConversationSummary[];
+  tasks: TaskSummary[];
   onStartPrompt: (prompt: string) => void;
+  onStartTask: (goal: string) => void;
   onOpenConversation: (conversationId: string) => void;
+  onOpenTask: (taskId: string) => void;
   onNavigate: (section: NavSection) => void;
   onUpdateWidgets: (widgets: HomeWidgetConfig[]) => void;
 }
@@ -81,8 +88,11 @@ export function HomeView({
   settings,
   health,
   conversations,
+  tasks,
   onStartPrompt,
+  onStartTask,
   onOpenConversation,
+  onOpenTask,
   onNavigate,
   onUpdateWidgets,
 }: HomeViewProps) {
@@ -98,6 +108,13 @@ export function HomeView({
     if (!trimmed) return;
     setCommandInput('');
     onStartPrompt(trimmed);
+  };
+
+  const handlePlanAsTask = () => {
+    const trimmed = commandInput.trim();
+    if (!trimmed) return;
+    setCommandInput('');
+    onStartTask(trimmed);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -139,7 +156,7 @@ export function HomeView({
                 {settings.assistantName} Workspace
               </h1>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                Start a conversation, resume recent work, or configure your assistant.
+                Start a conversation, launch a structured task, or resume recent work.
               </p>
             </div>
           </div>
@@ -238,7 +255,7 @@ export function HomeView({
             onChange={(e) => setCommandInput(e.target.value)}
             onKeyDown={handleKeyDown}
             rows={3}
-            placeholder="Ask a question, draft a plan, analyze an idea, or start working through a problem..."
+            placeholder="Ask a question, draft a plan, analyze an idea, or launch a multi-step task..."
             className="w-full resize-none rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0D11] px-4 py-3 text-[15px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[var(--accent-color)]"
           />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -247,20 +264,31 @@ export function HomeView({
               <span aria-hidden="true">·</span>
               <span>Style: {settings.communicationStyle}</span>
               <span aria-hidden="true">·</span>
-              <span>Press Enter to send</span>
+              <span>Press Enter to chat</span>
             </div>
-            <button
-              type="submit"
-              disabled={!commandInput.trim()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-opacity cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-              style={{
-                backgroundColor: 'var(--accent-color)',
-                color: 'var(--accent-fg)',
-              }}
-            >
-              <span>Send to Assistant</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handlePlanAsTask}
+                disabled={!commandInput.trim()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                <CheckSquare className="w-4 h-4" />
+                <span>Plan as Task</span>
+              </button>
+              <button
+                type="submit"
+                disabled={!commandInput.trim()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-opacity cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--accent-color)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                <span>Send to Assistant</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </form>
 
@@ -268,6 +296,96 @@ export function HomeView({
         {settings.homeWidgets
           .filter((w) => w.enabled)
           .map((widget) => {
+            if (widget.id === 'active_tasks') {
+              const recentTasks = tasks.slice(0, 4);
+              return (
+                <section key={widget.id} className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                      Active &amp; Recent Tasks
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('tasks')}
+                      className="text-xs font-medium hover:underline cursor-pointer"
+                      style={{ color: 'var(--accent-color)' }}
+                    >
+                      Open Tasks workspace
+                    </button>
+                  </div>
+
+                  {recentTasks.length === 0 ? (
+                    <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#12151C] p-5 flex items-center justify-between gap-4">
+                      <div>
+                        <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                          No orchestrated tasks yet
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          Use &ldquo;Plan as Task&rdquo; above or visit Tasks to break down multi-step goals with approvals and verification.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('tasks')}
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Go to Tasks
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#12151C] divide-y divide-slate-100 dark:divide-white/[0.06]">
+                      {recentTasks.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => onOpenTask(t.id)}
+                          className="w-full text-left px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer first:rounded-t-xl last:rounded-b-xl"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <span className="mt-0.5 shrink-0">
+                              {t.status === 'waiting_for_approval' ? (
+                                <ShieldAlert className="w-4 h-4 text-amber-500" />
+                              ) : t.status === 'completed' ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                              ) : (
+                                <CheckSquare
+                                  className="w-4 h-4"
+                                  style={{ color: 'var(--accent-color)' }}
+                                />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                                {t.title}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                {t.needsApproval
+                                  ? 'Waiting for your approval'
+                                  : t.currentStepTitle
+                                    ? `Step: ${t.currentStepTitle}`
+                                    : t.goal}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                            <span className="capitalize">
+                              {t.status.replace(/_/g, ' ')}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {t.completedSteps}/{t.totalSteps} steps
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatRelativeTime(t.updatedAt)}</span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
             if (widget.id === 'quick_actions') {
               return (
                 <section key={widget.id} className="space-y-3">
@@ -409,18 +527,18 @@ export function HomeView({
                         {health?.storageAdapter ?? 'FileStorageAdapter'}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        SQLite &amp; Firestore interfaces ready
+                        Conversations, settings &amp; task state persisted
                       </div>
                     </div>
                     <div className="p-4">
                       <div className="text-xs text-slate-500 dark:text-slate-400">
-                        Desktop &amp; Task Engine
+                        Orchestrator &amp; Desktop
                       </div>
                       <div className="text-sm font-semibold text-slate-900 dark:text-white mt-1">
-                        Phase 1 Web Foundation
+                        Phase 2 Brain Active
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        Task orchestrator &amp; Windows agent planned next
+                        Planner, permissions &amp; tools live; Windows agent Phase 3
                       </div>
                     </div>
                   </div>

@@ -1,6 +1,7 @@
 import {
   DEFAULT_HOME_WIDGETS,
   type AccentColorId,
+  type ApprovalMode,
   type AvatarStyleId,
   type CommunicationStyle,
   type HomeWidgetConfig,
@@ -17,6 +18,7 @@ const DENSITIES: InterfaceDensity[] = ['comfortable', 'compact'];
 const AVATARS: AvatarStyleId[] = ['monogram', 'compass', 'rings', 'hex'];
 const STYLES: CommunicationStyle[] = ['concise', 'balanced', 'detailed'];
 const DEPTHS: ReasoningDepth[] = ['low', 'medium', 'high'];
+const APPROVAL_MODES: ApprovalMode[] = ['balanced', 'strict'];
 
 export function isValidId(id: unknown): id is string {
   return typeof id === 'string' && VALID_ID_REGEX.test(id);
@@ -96,6 +98,13 @@ export function validateSettingsPayload(
       return { ok: false, error: 'Invalid reasoning depth.' };
     }
     next.reasoningDepth = body.reasoningDepth as ReasoningDepth;
+  }
+
+  if (body.approvalMode !== undefined) {
+    if (!APPROVAL_MODES.includes(body.approvalMode as ApprovalMode)) {
+      return { ok: false, error: 'Invalid approval mode.' };
+    }
+    next.approvalMode = body.approvalMode as ApprovalMode;
   }
 
   if (body.customInstructions !== undefined) {

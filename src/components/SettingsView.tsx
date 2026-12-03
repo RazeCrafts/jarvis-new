@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ACCENT_PRESETS } from '../client/theme';
 import type {
+  ApprovalMode,
   AvatarStyleId,
   CommunicationStyle,
   HealthInfo,
@@ -303,6 +304,42 @@ export function SettingsView({
                   }`}
                 >
                   {style}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-sm font-medium text-slate-800 dark:text-slate-200">
+              Task approval policy
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {(
+                [
+                  {
+                    id: 'balanced',
+                    label: 'Balanced',
+                    hint: 'Auto-runs read-only & draft steps; asks before workspace changes',
+                  },
+                  {
+                    id: 'strict',
+                    label: 'Strict',
+                    hint: 'Asks for approval before creating deliverables or saving changes',
+                  },
+                ] as { id: ApprovalMode; label: string; hint: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => applyPatch({ approvalMode: opt.id })}
+                  className={`text-left px-3.5 py-2.5 rounded-lg border cursor-pointer ${
+                    settings.approvalMode === opt.id
+                      ? 'border-[var(--accent-color)] bg-slate-50 dark:bg-white/[0.06] text-slate-900 dark:text-white'
+                      : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{opt.label}</div>
+                  <div className="text-[11px] opacity-80 mt-0.5">{opt.hint}</div>
                 </button>
               ))}
             </div>

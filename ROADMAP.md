@@ -6,7 +6,7 @@
 - Modular Express + Vite full-stack server architecture (`server.ts`)
 - `ModelProvider` and `StorageAdapter` abstractions
 
-## Phase 1 — First Functional Version [Implemented & API-Verified]
+## Phase 1 — First Functional Version [Implemented & Verified]
 - Desktop-first collapsible sidebar navigation & responsive layout
 - Home screen with command box, quick-start prompts, recent activity, and customizable widgets
 - Assistant workspace with real `gemini-4-hydrogen` SSE streaming, stop generation, and retry/error handling
@@ -14,10 +14,13 @@
 - Customizable Dark / Light / System themes, 5 accent colors, interface density, and assistant persona settings
 - Live Gemini connection check in Connections
 
-## Phase 2 — The JARVIS Brain [Planned]
-- Intent recognition and structured multi-step task planning
-- Persistent task manager (`Draft`, `Planned`, `Waiting for Approval`, `Running`, `Paused`, `Completed`, `Failed`, `Cancelled`)
-- Tool registry, permission broker, execution audit logs, and verification service
+## Phase 2 — The JARVIS Brain [Implemented]
+- Intent recognition (`IntentProcessor`) via structured Gemini JSON classification
+- Structured multi-step task planning (`Planner`) bound to registered tools
+- Unified tool interface & `ToolRegistry` with 7 safe Phase 2 tools (workspace inspection, SSRF-protected public URL fetch, safe math parser, AI synthesis, downloadable artifact generator, explicit-confirmation conversation save)
+- `PermissionBroker` enforcing 4 permission tiers (`read_only`, `prepare_only`, `approved_execution`, `explicit_confirmation`) and configurable `balanced` / `strict` approval policy
+- Persistent `TaskManager` supporting `draft`, `planned`, `waiting_for_approval`, `running`, `paused`, `completed`, `failed`, `cancelled`, startup recovery, execution logs, and `VerificationService`
+- Dedicated `Tasks` workspace UI + `Plan as Task` integration in Home and Assistant
 
 ## Phase 3 — Windows Desktop Agent & Tauri Packaging [Planned]
 - Separate paired Windows local agent with strict allowlist

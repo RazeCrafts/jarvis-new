@@ -19,7 +19,13 @@ export type CommunicationStyle = 'concise' | 'balanced' | 'detailed';
 
 export type ReasoningDepth = 'low' | 'medium' | 'high';
 
-export type HomeWidgetId = 'quick_actions' | 'recent_conversations' | 'system_readiness';
+export type ApprovalMode = 'balanced' | 'strict';
+
+export type HomeWidgetId =
+  | 'active_tasks'
+  | 'quick_actions'
+  | 'recent_conversations'
+  | 'system_readiness';
 
 export interface HomeWidgetConfig {
   id: HomeWidgetId;
@@ -37,6 +43,7 @@ export interface UserSettings {
   assistantName: string;
   communicationStyle: CommunicationStyle;
   reasoningDepth: ReasoningDepth;
+  approvalMode: ApprovalMode;
   customInstructions: string;
   homeWidgets: HomeWidgetConfig[];
   updatedAt: string;
@@ -98,9 +105,9 @@ export interface HealthInfo {
 }
 
 /**
- * Architectural contracts reserved for Phase 2+ task orchestration and permissions.
+ * Phase 2: Task orchestration, tools, permissions, and verification contracts.
  */
-export type PlannedTaskState =
+export type TaskState =
   | 'draft'
   | 'planned'
   | 'waiting_for_approval'
@@ -110,13 +117,126 @@ export type PlannedTaskState =
   | 'failed'
   | 'cancelled';
 
+export type PlannedTaskState = TaskState;
+
 export type PermissionLevel =
   | 'read_only'
   | 'prepare_only'
   | 'approved_execution'
   | 'explicit_confirmation';
 
+export type TaskStepStatus =
+  | 'pending'
+  | 'waiting_for_approval'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'skipped';
+
+export interface TaskStep {
+  id: string;
+  index: number;
+  title: string;
+  description: string;
+  toolName: string;
+  toolInput: Record<string, unknown>;
+  permissionLevel: PermissionLevel;
+  requiresApproval: boolean;
+  approved?: boolean;
+  status: TaskStepStatus;
+  output?: string;
+  error?: string;
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface TaskArtifact {
+  id: string;
+  title: string;
+  filename: string;
+  mimeType: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface TaskExecutionLog {
+  id: string;
+  timestamp: string;
+  level: 'info' | 'warn' | 'error' | 'approval';
+  stepId?: string;
+  message: string;
+  details?: string;
+}
+
+export interface TaskVerificationResult {
+  passed: boolean;
+  summary: string;
+  checkedAt: string;
+  checks: {
+    label: string;
+    passed: boolean;
+    detail?: string;
+  }[];
+}
+
+export interface TaskRecord {
+  id: string;
+  title: string;
+  goal: string;
+  status: TaskState;
+  intentSummary?: string;
+  sourceConversationId?: string;
+  createdAt: string;
+  updatedAt: string;
+  startedAt?: string;
+  completedAt?: string;
+  currentStepIndex: number;
+  steps: TaskStep[];
+  artifacts: TaskArtifact[];
+  logs: TaskExecutionLog[];
+  verification?: TaskVerificationResult;
+  finalSummary?: string;
+  errorMessage?: string;
+  model?: string;
+}
+
+export interface TaskSummary {
+  id: string;
+  title: string;
+  goal: string;
+  status: TaskState;
+  createdAt: string;
+  updatedAt: string;
+  totalSteps: number;
+  completedSteps: number;
+  currentStepTitle?: string;
+  needsApproval: boolean;
+  artifactCount: number;
+  errorMessage?: string;
+}
+
+export interface ToolInfo {
+  name: string;
+  label: string;
+  description: string;
+  category: 'workspace' | 'reasoning' | 'utility' | 'web';
+  permissionLevel: PermissionLevel;
+}
+
+export interface IntentAnalysis {
+  intent: 'conversation' | 'task';
+  confidence: number;
+  reason: string;
+  suggestedTitle?: string;
+}
+
 export const DEFAULT_HOME_WIDGETS: HomeWidgetConfig[] = [
+  {
+    id: 'active_tasks',
+    label: 'Active & Recent Tasks',
+    description: 'Monitor running tasks, pending approvals, and verified outcomes',
+    enabled: true,
+  },
   {
     id: 'quick_actions',
     label: 'Quick Starts',
@@ -146,6 +266,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   assistantName: 'JARVIS',
   communicationStyle: 'balanced',
   reasoningDepth: 'medium',
+  approvalMode: 'balanced',
   customInstructions: '',
   homeWidgets: DEFAULT_HOME_WIDGETS,
   updatedAt: new Date(0).toISOString(),

@@ -8,7 +8,7 @@ JARVIS is a customizable, desktop-first personal AI operating assistant designed
 
 ## Current Milestone
 
-- **Active Phase:** Phase 0 (Foundation & Architecture) + Phase 1 (First Functional Version)
+- **Active Phase:** Phase 0 (Foundation) + Phase 1 (Web Assistant) + Phase 2 (The JARVIS Brain)
 - **Primary Runtime:** Web preview (`React 19` + `TypeScript` + `Express` + `@google/genai` server-side)
 - **Primary Model:** `gemini-4-hydrogen` (via server-side `@google/genai` SDK)
 - **Target Desktop Path:** Future packaging via Tauri + separate local Windows Desktop Agent

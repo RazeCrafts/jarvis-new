@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import {
   AlertCircle,
   Check,
+  CheckSquare,
   Copy,
   Edit3,
   Info,
@@ -34,6 +35,7 @@ interface AssistantViewProps {
   onRenameConversation: (id: string, title: string) => Promise<void>;
   onDeleteConversation: (id: string) => Promise<void>;
   onSendMessage: (message: string) => void;
+  onCreateTaskFromPrompt: (goal: string, sourceConversationId?: string) => void;
   onStopGeneration: () => void;
   onRegenerate: () => void;
   onDismissError: () => void;
@@ -64,6 +66,7 @@ export function AssistantView({
   onRenameConversation,
   onDeleteConversation,
   onSendMessage,
+  onCreateTaskFromPrompt,
   onStopGeneration,
   onRegenerate,
   onDismissError,
@@ -523,29 +526,46 @@ export function AssistantView({
                 <span className="text-xs text-slate-400 dark:text-slate-500">
                   Enter to send · Shift+Enter for new line
                 </span>
-                {isStreaming ? (
-                  <button
-                    type="button"
-                    onClick={onStopGeneration}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Square className="w-3.5 h-3.5 fill-current" />
-                    <span>Stop</span>
-                  </button>
-                ) : (
-                  <button
-                    type="submit"
-                    disabled={!input.trim()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-opacity cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: 'var(--accent-color)',
-                      color: 'var(--accent-fg)',
-                    }}
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Send</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {!isStreaming && input.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const goal = input.trim();
+                        if (!goal) return;
+                        setInput('');
+                        onCreateTaskFromPrompt(goal, activeConversation?.id);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      <span>Plan as Task</span>
+                    </button>
+                  )}
+                  {isStreaming ? (
+                    <button
+                      type="button"
+                      onClick={onStopGeneration}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      <span>Stop</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-opacity cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                      style={{
+                        backgroundColor: 'var(--accent-color)',
+                        color: 'var(--accent-fg)',
+                      }}
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Send</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </form>

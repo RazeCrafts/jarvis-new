@@ -25,7 +25,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'assistant', label: 'Assistant', icon: MessageSquare },
-  { id: 'tasks', label: 'Tasks', icon: CheckSquare, planned: true },
+  { id: 'tasks', label: 'Tasks', icon: CheckSquare },
   { id: 'automations', label: 'Automations', icon: Workflow, planned: true },
   { id: 'connections', label: 'Connections', icon: Plug },
   { id: 'files', label: 'Files and Library', icon: FolderOpen, planned: true },
@@ -40,6 +40,7 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   assistantName: string;
   avatarStyle: AvatarStyleId;
+  activeTaskBadgeCount?: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -52,6 +53,7 @@ export function Sidebar({
   onToggleCollapse,
   assistantName,
   avatarStyle,
+  activeTaskBadgeCount = 0,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -158,6 +160,11 @@ export function Sidebar({
               {!collapsed && item.planned && (
                 <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
                   Planned
+                </span>
+              )}
+              {!collapsed && item.id === 'tasks' && activeTaskBadgeCount > 0 && (
+                <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                  {activeTaskBadgeCount}
                 </span>
               )}
             </button>

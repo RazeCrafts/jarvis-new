@@ -8,6 +8,7 @@ import { HomeView } from './components/HomeView';
 import { PlannedSectionView } from './components/PlannedSectionView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
+import { TasksView } from './components/TasksView';
 import {
   DEFAULT_USER_SETTINGS,
   type ChatMessage,
@@ -17,6 +18,9 @@ import {
   type HomeWidgetConfig,
   type NavSection,
   type ProviderStatus,
+  type TaskRecord,
+  type TaskSummary,
+  type ToolInfo,
   type UserSettings,
 } from './shared/types';
 
@@ -27,8 +31,14 @@ export default function App() {
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [tools, setTools] = useState<ToolInfo[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
+
+  const [tasks, setTasks] = useState<TaskSummary[]>([]);
+  const [activeTask, setActiveTask] = useState<TaskRecord | null>(null);
+  const [taskBusy, setTaskBusy] = useState(false);
+  const [taskError, setTaskError] = useState<string | null>(null);
 
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -37,7 +47,6 @@ export default function App() {
   const [streamError, setStreamError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Apply theme & accent whenever settings change or system preference changes
   useEffect(() => {
     applyAppearance(settings.theme, settings.accentColor);
     if (settings.theme !== 'system' || !window.matchMedia) return;
@@ -53,27 +62,51 @@ export default function App() {
     return res.conversations;
   }, []);
 
+  const refreshTasks = useCallback(async (selectedTaskId?: string) => {
+    const res = await jarvisApi.listTasks();
+    setTasks(res.tasks);
+    if (selectedTaskId) {
+      const full = await jarvisApi.getTask(selectedTaskId).catch(() => null);
+      if (full) setActiveTask(full);
+    }
+    return res.tasks;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
       try {
-        const [loadedSettings, loadedHealth, loadedProviders, loadedConvs] =
-          await Promise.all([
-            jarvisApi.getSettings(),
-            jarvisApi.getHealth(),
-            jarvisApi.getProviders(),
-            jarvisApi.listConversations(),
-          ]);
+        const [
+          loadedSettings,
+          loadedHealth,
+          loadedProviders,
+          loadedConvs,
+          loadedTasks,
+          loadedTools,
+        ] = await Promise.all([
+          jarvisApi.getSettings(),
+          jarvisApi.getHealth(),
+          jarvisApi.getProviders(),
+          jarvisApi.listConversations(),
+          jarvisApi.listTasks(),
+          jarvisApi.getTools(),
+        ]);
 
         if (cancelled) return;
         setSettings(loadedSettings);
         setHealth(loadedHealth);
         setProviders(loadedProviders.providers);
         setConversations(loadedConvs.conversations);
+        setTasks(loadedTasks.tasks);
+        setTools(loadedTools.tools);
 
         if (loadedConvs.conversations.length > 0) {
           const latest = await jarvisApi.getConversation(loadedConvs.conversations[0].id);
           if (!cancelled) setActiveConversation(latest);
+        }
+        if (loadedTasks.tasks.length > 0) {
+          const latestTask = await jarvisApi.getTask(loadedTasks.tasks[0].id);
+          if (!cancelled) setActiveTask(latestTask);
         }
       } catch (error) {
         if (!cancelled) {
@@ -92,6 +125,19 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  // Poll live running tasks so progress, approvals, and verification update automatically
+  const hasRunningTask =
+    activeTask?.status === 'running' || tasks.some((t) => t.status === 'running');
+
+  useEffect(() => {
+    if (!hasRunningTask) return;
+    const activeId = activeTask?.id;
+    const timer = setInterval(() => {
+      void refreshTasks(activeId).catch(() => {});
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [hasRunningTask, activeTask?.id, refreshTasks]);
 
   const handleUpdateSettings = async (patch: Partial<UserSettings>) => {
     const optimistic = { ...settings, ...patch };
@@ -150,6 +196,147 @@ export default function App() {
     await jarvisApi.clearAllConversations();
     setActiveConversation(null);
     setConversations([]);
+  };
+
+  const handleSelectTask = async (id: string) => {
+    setTaskError(null);
+    try {
+      const full = await jarvisApi.getTask(id);
+      setActiveTask(full);
+      setActiveSection('tasks');
+    } catch (error) {
+      setTaskError(
+        error instanceof Error ? error.message : 'Failed to load task.',
+      );
+    }
+  };
+
+  const handleCreateTask = async (
+    goal: string,
+    autoStart = true,
+    sourceConversationId?: string,
+  ) => {
+    setTaskError(null);
+    setTaskBusy(true);
+    setActiveSection('tasks');
+    try {
+      const created = await jarvisApi.createTask({
+        goal,
+        sourceConversationId,
+        autoPlan: true,
+        autoStart,
+      });
+      setActiveTask(created);
+      await refreshTasks(created.id);
+    } catch (error) {
+      setTaskError(
+        error instanceof Error ? error.message : 'Failed to create task.',
+      );
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handleStartTask = async (id: string) => {
+    setTaskError(null);
+    setTaskBusy(true);
+    try {
+      const updated = await jarvisApi.startTask(id);
+      setActiveTask(updated);
+      await refreshTasks(updated.id);
+    } catch (error) {
+      setTaskError(
+        error instanceof Error ? error.message : 'Failed to start task.',
+      );
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handlePlanTask = async (id: string) => {
+    setTaskError(null);
+    setTaskBusy(true);
+    try {
+      const updated = await jarvisApi.planTask(id);
+      setActiveTask(updated);
+      await refreshTasks(updated.id);
+    } catch (error) {
+      setTaskError(
+        error instanceof Error ? error.message : 'Failed to re-plan task.',
+      );
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handleApproveStep = async (id: string, approve: boolean) => {
+    setTaskError(null);
+    setTaskBusy(true);
+    try {
+      const updated = await jarvisApi.approveTaskStep(id, approve);
+      setActiveTask(updated);
+      await refreshTasks(updated.id);
+    } catch (error) {
+      setTaskError(
+        error instanceof Error ? error.message : 'Failed to submit approval.',
+      );
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handlePauseTask = async (id: string) => {
+    setTaskError(null);
+    setTaskBusy(true);
+    try {
+      const updated = await jarvisApi.pauseTask(id);
+      setActiveTask(updated);
+      await refreshTasks(updated.id);
+    } catch (error) {
+      setTaskError(
+        error instanceof Error ? error.message : 'Failed to pause task.',
+      );
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handleCancelTask = async (id: string) => {
+    setTaskError(null);
+    setTaskBusy(true);
+    try {
+      const updated = await jarvisApi.cancelTask(id);
+      setActiveTask(updated);
+      await refreshTasks(updated.id);
+    } catch (error) {
+      setTaskError(
+        error instanceof Error ? error.message : 'Failed to cancel task.',
+      );
+    } finally {
+      setTaskBusy(false);
+    }
+  };
+
+  const handleDeleteTask = async (id: string) => {
+    setTaskError(null);
+    setTaskBusy(true);
+    try {
+      await jarvisApi.deleteTask(id);
+      if (activeTask?.id === id) {
+        setActiveTask(null);
+      }
+      const remaining = await refreshTasks();
+      if (remaining.length > 0 && activeTask?.id === id) {
+        const next = await jarvisApi.getTask(remaining[0].id).catch(() => null);
+        if (next) setActiveTask(next);
+      }
+    } catch (error) {
+      setTaskError(
+        error instanceof Error ? error.message : 'Failed to delete task.',
+      );
+    } finally {
+      setTaskBusy(false);
+    }
   };
 
   const runStream = async (options: {
@@ -326,6 +513,10 @@ export default function App() {
     abortRef.current?.abort();
   };
 
+  const activeTaskBadgeCount = tasks.filter(
+    (t) => t.status === 'running' || t.status === 'waiting_for_approval',
+  ).length;
+
   if (bootLoading) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-[#F8F9FB] dark:bg-[#0B0D11] text-slate-600 dark:text-slate-300 text-sm">
@@ -367,6 +558,7 @@ export default function App() {
         }
         assistantName={settings.assistantName}
         avatarStyle={settings.avatarStyle}
+        activeTaskBadgeCount={activeTaskBadgeCount}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -393,8 +585,11 @@ export default function App() {
             settings={settings}
             health={health}
             conversations={conversations}
+            tasks={tasks}
             onStartPrompt={handleStartPromptFromHome}
+            onStartTask={(goal) => void handleCreateTask(goal, true)}
             onOpenConversation={handleSelectConversation}
+            onOpenTask={(id) => void handleSelectTask(id)}
             onNavigate={setActiveSection}
             onUpdateWidgets={handleUpdateWidgets}
           />
@@ -412,15 +607,36 @@ export default function App() {
             onRenameConversation={handleRenameConversation}
             onDeleteConversation={handleDeleteConversation}
             onSendMessage={handleSendInAssistant}
+            onCreateTaskFromPrompt={(goal, convId) =>
+              void handleCreateTask(goal, true, convId)
+            }
             onStopGeneration={handleStopGeneration}
             onRegenerate={handleRegenerate}
             onDismissError={() => setStreamError(null)}
           />
         )}
 
-        {(activeSection === 'tasks' ||
-          activeSection === 'automations' ||
-          activeSection === 'files') && (
+        {activeSection === 'tasks' && (
+          <TasksView
+            settings={settings}
+            tasks={tasks}
+            activeTask={activeTask}
+            tools={tools}
+            taskBusy={taskBusy}
+            taskError={taskError}
+            onSelectTask={(id) => void handleSelectTask(id)}
+            onCreateTask={(goal, startNow) => handleCreateTask(goal, startNow)}
+            onStartTask={handleStartTask}
+            onPlanTask={handlePlanTask}
+            onApproveStep={handleApproveStep}
+            onPauseTask={handlePauseTask}
+            onCancelTask={handleCancelTask}
+            onDeleteTask={handleDeleteTask}
+            onDismissError={() => setTaskError(null)}
+          />
+        )}
+
+        {(activeSection === 'automations' || activeSection === 'files') && (
           <PlannedSectionView
             section={activeSection}
             settings={settings}

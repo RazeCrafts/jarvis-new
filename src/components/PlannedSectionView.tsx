@@ -2,13 +2,13 @@ import { ArrowRight } from 'lucide-react';
 import type { NavSection, UserSettings } from '../shared/types';
 
 interface PlannedSectionViewProps {
-  section: Extract<NavSection, 'tasks' | 'automations' | 'files'>;
+  section: Extract<NavSection, 'automations' | 'files'>;
   settings: UserSettings;
   onStartPrompt: (prompt: string) => void;
 }
 
 const SECTION_META: Record<
-  Extract<NavSection, 'tasks' | 'automations' | 'files'>,
+  Extract<NavSection, 'automations' | 'files'>,
   {
     title: string;
     phase: string;
@@ -19,23 +19,6 @@ const SECTION_META: Record<
     assistantCta: string;
   }
 > = {
-  tasks: {
-    title: 'Tasks',
-    phase: 'Planned — Phase 2 (The JARVIS Brain)',
-    summary:
-      'Multi-step autonomous task planning, persistent state transitions (Draft, Planned, Waiting for Approval, Running, Paused, Completed), and verification checkpoints.',
-    capabilities: [
-      'Break complex user goals into inspectable step-by-step plans',
-      'Require explicit user approval before consequential actions',
-      'Persist task progress across restarts with pause, resume, and cancel controls',
-      'Record execution logs and verify outputs before marking tasks complete',
-    ],
-    guardrail:
-      'Task execution is not simulated in Phase 1. You can plan projects and workflows directly with the Assistant today.',
-    assistantPrompt:
-      'Help me break down a project into structured tasks, dependencies, and verification steps.',
-    assistantCta: 'Plan a project in Assistant',
-  },
   automations: {
     title: 'Automations',
     phase: 'Planned — Phase 10 (Durable Background Workflows)',

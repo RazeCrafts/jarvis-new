@@ -2,7 +2,11 @@ import type {
   Conversation,
   ConversationSummary,
   HealthInfo,
+  IntentAnalysis,
   ProviderStatus,
+  TaskRecord,
+  TaskSummary,
+  ToolInfo,
   UserSettings,
 } from '../shared/types';
 
@@ -45,7 +49,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${res.status})`);
+    throw new Error(
+      typeof data?.error === 'string' ? data.error : `Request failed (${res.status})`,
+    );
   }
   return data as T;
 }
@@ -64,6 +70,76 @@ export const jarvisApi = {
 
   getProviders(): Promise<{ providers: ProviderStatus[] }> {
     return requestJson<{ providers: ProviderStatus[] }>('/api/providers');
+  },
+
+  getTools(): Promise<{ tools: ToolInfo[] }> {
+    return requestJson<{ tools: ToolInfo[] }>('/api/tools');
+  },
+
+  analyzeIntent(message: string): Promise<IntentAnalysis> {
+    return requestJson<IntentAnalysis>('/api/brain/intent', {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  },
+
+  listTasks(): Promise<{ tasks: TaskSummary[] }> {
+    return requestJson<{ tasks: TaskSummary[] }>('/api/tasks');
+  },
+
+  createTask(payload: {
+    goal: string;
+    title?: string;
+    sourceConversationId?: string;
+    autoPlan?: boolean;
+    autoStart?: boolean;
+  }): Promise<TaskRecord> {
+    return requestJson<TaskRecord>('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getTask(id: string): Promise<TaskRecord> {
+    return requestJson<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}`);
+  },
+
+  planTask(id: string): Promise<TaskRecord> {
+    return requestJson<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}/plan`, {
+      method: 'POST',
+    });
+  },
+
+  startTask(id: string): Promise<TaskRecord> {
+    return requestJson<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}/start`, {
+      method: 'POST',
+    });
+  },
+
+  approveTaskStep(id: string, approve: boolean): Promise<TaskRecord> {
+    return requestJson<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ approve }),
+    });
+  },
+
+  pauseTask(id: string): Promise<TaskRecord> {
+    return requestJson<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}/pause`, {
+      method: 'POST',
+    });
+  },
+
+  cancelTask(id: string): Promise<TaskRecord> {
+    return requestJson<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  deleteTask(id: string): Promise<{ deleted: boolean; id: string }> {
+    return requestJson<{ deleted: boolean; id: string }>(
+      `/api/tasks/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    );
   },
 
   getSettings(): Promise<UserSettings> {
